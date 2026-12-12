@@ -120,16 +120,22 @@ label.row em{font-style:normal;color:var(--mute);font-weight:400}
 <label class="row"><span>Ghost-note filter <em id="thrV"></em></span><input id="thr" type="range" min="0.05" max="0.6" step="0.01"></label>
 <label class="row"><span>Shortest note <em id="minV"></em></span><input id="minMs" type="range" min="40" max="300" step="10"></label>
 <p>Too many stray notes? Raise the filter. Missing quiet notes? Lower it.</p>
+<h2>Clean-up</h2>
+<label class="chk"><input type="checkbox" id="cOver" checked> Remove overtone ghosts and octave slips</label>
+<label class="chk"><input type="checkbox" id="cKey" checked> Fix notes that clash with the song's key</label>
+<label class="chk"><input type="checkbox" id="cMerge" checked> Join notes that broke into pieces</label>
+<label class="chk"><input type="checkbox" id="cSnap"> Snap notes to the beat</label>
+<p id="fixTxt"></p>
 </section>
 
 <section class="card">
 <h2>Playback</h2>
 <label class="row"><span>Played notes volume <em id="synV"></em></span><input id="syn" type="range" min="0" max="1" step="0.05" value="0.7"></label>
-<label class="row"><span>Original recording volume <em id="orgV"></em></span><input id="org" type="range" min="0" max="1" step="0.05" value="0.5"></label>
+<label class="row"><span>Original recording volume <em id="orgV"></em></span><input id="org" type="range" min="0" max="1" step="0.05" value="0"></label>
 <label class="row">Fall speed<select id="look"><option value="4">Slow</option><option value="2.6" selected>Normal</option><option value="1.6">Fast</option></select></label>
 <label class="row">Left / right hand split<select id="split"><option value="48">C3</option><option value="55">G3</option><option value="60" selected>C4 (middle C)</option><option value="67">G4</option></select></label>
 <label class="chk"><input type="checkbox" id="names" checked> Show note names</label>
-<p>Switch the played notes off and the original on to check what was missed. On iPhone the original's volume follows your phone's volume.</p>
+<p>You hear only the notes found for the chosen instrument. Turn the original up to compare and spot anything missed.</p>
 </section>
 
 <section class="card">
@@ -179,7 +185,7 @@ const nm=n=>NAMES[n%12]+(Math.floor(n/12)-1);
 const BLK=[0,1,0,1,0,0,1,0,1,0,1,0];
 const PRE={piano:{label:'Piano',lo:21,hi:108,poly:6,prog:0},guitar:{label:'Guitar',lo:40,hi:88,poly:6,prog:24},bass:{label:'Bass',lo:28,hi:60,poly:1,prog:33},voice:{label:'Voice / melody',lo:48,hi:84,poly:1,prog:53},lead:{label:'Violin / flute',lo:55,hi:96,poly:1,prog:40}};
 const st={preset:'piano',lo:21,hi:108,poly:6,thr:0.22,minMs:80};
-let gS=1,spec=null,frames=0,cands=null,top=null,notes=[],dur=0,base='demo tune',job=0;
+let raw=[],gS=1,spec=null,frames=0,cands=null,top=null,notes=[],dur=0,base='demo tune',job=0;
 const au=$('au');
 const fmt=s=>{s=Math.max(0,s);return Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')};
 const tick=()=>new Promise(r=>setTimeout(r,0));
@@ -248,7 +254,7 @@ if(v>peak)peak=v;last=f}
 else if(on>=0&&f-last>gap){close(on,last);on=-1}
 p2=p1;p1=act?v:0}
 if(on>=0)close(on,last)}
-out.sort((a,b)=>a.s-b.s||a.n-b.n);notes=out;stats();
+out.sort((a,b)=>a.s-b.s||a.n-b.n);raw=out;notes=cleanup(out);stats();
 }
 async function run(x){
 const my=++job;dur=x.length/SR;
@@ -257,6 +263,46 @@ if(!await detect(my))return;
 track();done();au.currentTime=0;lastT=0;
 }
 async function redetect(){if(!spec)return;const my=++job;if(await detect(my)){track();done()}}
+
+/* ---------- clean-up ---------- */
+const KMAJ=[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88],KMIN=[6.33,2.68,3.52,5.38,2.60,3.53,2.54,4.75,3.98,2.69,3.34,3.17];
+const SMAJ=[0,2,4,5,7,9,11],SMIN=[0,2,3,5,7,8,10,11];
+let keyInfo=null,tempo=0,fixes=0;
+function corr(a,b){const ma=a.reduce((x,y)=>x+y)/12,mb=b.reduce((x,y)=>x+y)/12;let n=0,da=0,db=0;for(let i=0;i<12;i++){n+=(a[i]-ma)*(b[i]-mb);da+=(a[i]-ma)**2;db+=(b[i]-mb)**2}return n/Math.sqrt(da*db||1)}
+function findKey(ns){const h=new Array(12).fill(0);for(const o of ns)h[o.n%12]+=(o.e-o.s)*o.v;if(!h.some(v=>v>0))return null;
+let best=null;for(let r=0;r<12;r++)for(const[m,P]of[['major',KMAJ],['minor',KMIN]]){const rp=P.map((_,i)=>P[(i-r+12)%12]),c=corr(h,rp);if(!best||c>best.c)best={r,m,c}}
+best.set=new Set((best.m==='major'?SMAJ:SMIN).map(i=>(i+best.r)%12));best.name=NAMES[best.r]+' '+best.m;return best}
+function energy(n,o){if(n<0||n>127)return 0;const a=Math.floor(o.s*FPS),b=Math.max(a+1,Math.floor(o.e*FPS));let s=0;for(let f=a;f<b&&f<frames;f++)s+=cands[f*128+n];return s/(b-a)}
+function findTempo(ns){const vs=ns.map(o=>o.v).sort((a,b)=>a-b),mv=vs[Math.floor(vs.length*0.5)]||0;const on=[...new Set(ns.filter(o=>o.v>=mv&&o.e-o.s>=0.1).map(o=>Math.round(o.s*100)/100))].sort((a,b)=>a-b);if(on.length<8)return 0;
+let bs=0;const sc=[];for(let p=0.333;p<=1.0;p+=0.005){let s=0;for(let i=0;i<on.length;i++)for(let j=i+1;j<on.length&&on[j]-on[i]<2.1;j++){const r=(on[j]-on[i])/(p/2),d=Math.abs(r-Math.round(r));if(Math.round(r)>0)s+=Math.max(0,1-d*5)}
+sc.push([p,s]);if(s>bs)bs=s}for(const[p,s]of sc)if(s>=0.92*bs)return p;return 0}
+function cleanup(raw){
+fixes=0;let ns=raw.map(o=>({...o}));
+if($('cMerge').checked){ns.sort((a,b)=>a.n-b.n||a.s-b.s);const out=[];for(const o of ns){const l=out[out.length-1];if(l&&l.n===o.n&&o.s-l.e>0.04&&o.s-l.e<0.16&&o.v<=l.v){l.e=Math.max(l.e,o.e);fixes++}else out.push(o)}ns=out;
+ns.sort((a,b)=>a.s-b.s);const gone=new Set();
+for(let i=0;i<ns.length;i++){const o=ns[i],d=o.e-o.s;if(d>=0.15)continue;let host=-1,hd=0;
+for(let k=Math.max(0,i-12);k<Math.min(ns.length,i+12);k++){if(k===i||gone.has(k))continue;const q=ns[k],qd=q.e-q.s;
+if(Math.abs(q.n-o.n)===1&&q.e>=o.s-0.03&&q.s<=o.e+0.03&&qd>2*d&&q.v>=o.v&&qd>hd){host=k;hd=qd}}
+if(host>=0){const q=ns[host];q.s=Math.min(q.s,o.s);q.e=Math.max(q.e,o.e);gone.add(i);fixes++}}
+ns=ns.filter((_,i)=>!gone.has(i))}
+if($('cOver').checked){ns.sort((a,b)=>a.s-b.s);const kill=new Set();
+for(let i=0;i<ns.length;i++){const a=ns[i];for(let j=0;j<ns.length;j++){if(i===j)continue;const b=ns[j];if(b.s>a.s+0.1)break;const d=a.n-b.n;if(![12,19,24].includes(d))continue;
+if(Math.abs(a.s-b.s)>0.08)continue;const ov=Math.min(a.e,b.e)-Math.max(a.s,b.s);if(ov<0.5*(a.e-a.s))continue;if(a.v<b.v*0.55&&!kill.has(j)){kill.add(i);break}}}
+fixes+=kill.size;ns=ns.filter((_,i)=>!kill.has(i))}
+keyInfo=findKey(ns);
+if($('cKey').checked&&keyInfo){const out=[];for(const o of ns){if(keyInfo.set.has(o.n%12)){out.push(o);continue}
+const e=energy(o.n,o);let bn=-1,be=0;for(const m of[o.n-1,o.n+1]){if(m<st.lo||m>st.hi||!keyInfo.set.has(m%12))continue;const em=energy(m,o);if(em>be){be=em;bn=m}}
+if(bn>=0&&be>=0.55*e){o.n=bn;out.push(o);fixes++}else if(o.v<60&&o.e-o.s<0.25)fixes++;else out.push(o)}ns=out}
+ns.sort((a,b)=>a.s-b.s);
+{const out=[];for(let i=0;i<ns.length;i++){const o=ns[i];if(o.e-o.s<0.1&&o.v<50){let lone=true;for(let k=Math.max(0,i-8);k<Math.min(ns.length,i+9);k++)if(k!==i&&Math.abs(ns[k].s-o.s)<0.5){lone=false;break}if(lone){fixes++;continue}}out.push(o)}ns=out}
+const seen=new Set();ns=ns.filter(o=>{const k=o.n+':'+Math.round(o.s*50);if(seen.has(k)){fixes++;return false}seen.add(k);return true});
+tempo=findTempo(ns);
+if($('cSnap').checked&&tempo){const g=tempo/4;let ph=0,bp=1e9;for(let t=0;t<g;t+=g/16){let s=0;for(const o of ns){const r=(o.s-t)/g;s+=Math.abs(r-Math.round(r))}if(s<bp){bp=s;ph=t}}
+for(const o of ns){const r=Math.round((o.s-ph)/g),q=ph+r*g;if(Math.abs(q-o.s)<g*0.45&&q!==o.s){const d=o.e-o.s;o.s=Math.max(0,q);o.e=o.s+Math.max(g*0.5,Math.round(d/g)*g||d)}}}
+ns.sort((a,b)=>a.s-b.s||a.n-b.n);
+$('fixTxt').textContent=(keyInfo?'Detected key: '+keyInfo.name+'. ':'')+(tempo?'Beat ≈ '+Math.round(60/tempo)+' bpm. ':'')+(fixes?fixes+' notes corrected or removed.':'No corrections needed.');
+return ns;
+}
 
 /* ---------- UI state ---------- */
 function stats(){
@@ -270,7 +316,7 @@ $('rangeTxt').textContent='Listening between '+nm(st.lo)+' and '+nm(st.hi)+'.';
 $('poly').value=st.poly;$('polyV').textContent=st.poly===1?'1 (melody line)':st.poly;
 $('thr').value=st.thr;$('thrV').textContent=Math.round(st.thr*100)+'%';
 $('minMs').value=st.minMs;$('minV').textContent=st.minMs+' ms';
-$('synV').textContent=Math.round($('syn').value*100)+'%';$('orgV').textContent=Math.round($('org').value*100)+'%';
+$('synV').textContent=Math.round($('syn').value*100)+'%';$('orgV').textContent=+$('org').value?Math.round($('org').value*100)+'%':'Off';
 }
 $('chips').innerHTML=Object.entries(PRE).map(([k,p])=>`<button type="button" data-k="${k}" aria-pressed="false">${p.label}</button>`).join('');
 let dt;const later=f=>{clearTimeout(dt);dt=setTimeout(f,250)};
@@ -278,9 +324,11 @@ $('chips').addEventListener('click',e=>{const b=e.target.closest('button');if(!b
 $('poly').addEventListener('input',e=>{st.poly=+e.target.value;syncCtl();later(redetect)});
 $('thr').addEventListener('input',e=>{st.thr=+e.target.value;syncCtl();if(cands)track()});
 $('minMs').addEventListener('input',e=>{st.minMs=+e.target.value;syncCtl();if(cands)track()});
+['cOver','cKey','cMerge','cSnap'].forEach(id=>$(id).addEventListener('change',()=>{if(cands){notes=cleanup(raw);stats()}}));
 $('syn').addEventListener('input',()=>{syncCtl();if(master)master.gain.value=+$('syn').value});
-$('org').addEventListener('input',()=>{syncCtl();au.volume=+$('org').value});
-au.volume=0.5;syncCtl();
+const setOrg=()=>{const v=+$('org').value;au.volume=v;au.muted=v===0};
+$('org').addEventListener('input',()=>{syncCtl();setOrg()});
+setOrg();syncCtl();
 
 /* ---------- loading ---------- */
 let url=null;
