@@ -69,6 +69,7 @@ input[type=range]{accent-color:var(--acc);height:44px}
 <select id="speed" aria-label="Speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option></select>
 <button class="btn" id="la">Loop from here</button>
 <button class="btn" id="lb">Loop to here</button>
+<button class="btn" id="orgBtn" aria-pressed="false">Original song: off</button>
 <button class="btn" id="lc" hidden>Clear loop</button>
 <span id="loopTxt"></span>
 </div>
@@ -615,7 +616,10 @@ $('thr').addEventListener('input',e=>{st.thr=+e.target.value;saveCfg();syncCtl()
 $('minMs').addEventListener('input',e=>{st.minMs=+e.target.value;saveCfg();syncCtl();later(async()=>{if(await ensureArrays()){track();done()}})});
 ['cSing','cOver','cKey','cMerge','cSnap'].forEach(id=>$(id).addEventListener('change',async()=>{if(!spec||st.preset==='drums'||mParts.has(st.preset))return;if(await ensureArrays()){notes=cleanup(raw);finishPart();done()}}));
 $('syn').addEventListener('input',()=>{syncCtl();if(master)master.gain.value=+$('syn').value});
-const setOrg=()=>{const v=+$('org').value;au.volume=v;au.muted=v===0};
+let orgGain=null,lastOrg=0.8;
+const setOrg=()=>{const v=+$('org').value;au.muted=v===0;if(orgGain){orgGain.gain.value=v;au.volume=1}else au.volume=v;if(v>0)lastOrg=v;
+const b=$('orgBtn');b.textContent='Original song: '+(v>0?'on':'off');b.setAttribute('aria-pressed',v>0)};
+$('orgBtn').addEventListener('click',()=>{ensureCtx();$('org').value=+$('org').value>0?0:lastOrg;syncCtl();setOrg()});
 $('org').addEventListener('input',()=>{syncCtl();setOrg()});
 setOrg();syncCtl();
 
@@ -680,6 +684,7 @@ let ctx=null,master=null;
 function ensureCtx(){
 if(!ctx){const C=window.AudioContext||window.webkitAudioContext;if(!C)return;ctx=new C();master=ctx.createGain();const cp=ctx.createDynamicsCompressor();master.connect(cp).connect(ctx.destination)}
 master.gain.value=+$('syn').value;if(ctx.state==='suspended')ctx.resume();
+if(!orgGain&&ctx.createMediaElementSource){try{const src=ctx.createMediaElementSource(au);orgGain=ctx.createGain();src.connect(orgGain).connect(ctx.destination);setOrg()}catch(e){orgGain=null}}
 }
 function env(g,t,a,att,dec,sus,rel){g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(a,t+att);g.gain.setTargetAtTime(a*sus,t+att,dec);g.gain.setTargetAtTime(0.0001,rel,0.08)}
 function osc(type,f,t,stop,dest,gain=1){const o=ctx.createOscillator(),g=ctx.createGain();o.type=type;o.frequency.value=f;g.gain.value=gain;o.connect(g).connect(dest);o.start(t);o.stop(stop);return o}
