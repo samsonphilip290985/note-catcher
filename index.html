@@ -121,7 +121,8 @@ label.row em{font-style:normal;color:var(--mute);font-weight:400}
 <label class="row"><span>Shortest note <em id="minV"></em></span><input id="minMs" type="range" min="40" max="300" step="10"></label>
 <p>Too many stray notes? Raise the filter. Missing quiet notes? Lower it.</p>
 <h2>Clean-up</h2>
-<label class="chk"><input type="checkbox" id="cOver" checked> Remove overtone ghosts and octave slips</label>
+<label class="chk"><input type="checkbox" id="cSing" checked> Separate singing from instruments</label>
+<label class="chk"><input type="checkbox" id="cOver" checked> Remove overtone ghosts, octave slips and spill-over</label>
 <label class="chk"><input type="checkbox" id="cKey" checked> Fix notes that clash with the song's key</label>
 <label class="chk"><input type="checkbox" id="cMerge" checked> Join notes that broke into pieces</label>
 <label class="chk"><input type="checkbox" id="cSnap"> Snap notes to the beat</label>
@@ -185,7 +186,7 @@ const nm=n=>NAMES[n%12]+(Math.floor(n/12)-1);
 const BLK=[0,1,0,1,0,0,1,0,1,0,1,0];
 const PRE={piano:{label:'Piano',lo:21,hi:108,poly:6,prog:0},guitar:{label:'Guitar',lo:40,hi:88,poly:6,prog:24},bass:{label:'Bass',lo:28,hi:60,poly:1,prog:33},voice:{label:'Voice / melody',lo:48,hi:84,poly:1,prog:53},lead:{label:'Violin / flute',lo:55,hi:96,poly:1,prog:40}};
 const st={preset:'piano',lo:21,hi:108,poly:6,thr:0.22,minMs:80};
-let raw=[],gS=1,spec=null,frames=0,cands=null,top=null,notes=[],dur=0,base='demo tune',job=0;
+let dev=null,flux=null,nearOn=null,onsets=[],sal0=null,raw=[],gS=1,spec=null,frames=0,cands=null,top=null,notes=[],dur=0,base='demo tune',job=0;
 const au=$('au');
 const fmt=s=>{s=Math.max(0,s);return Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')};
 const tick=()=>new Promise(r=>setTimeout(r,0));
@@ -215,12 +216,17 @@ fft(re,im);const o=f*MAXB;
 for(let b=0;b<MAXB;b++){const m=Math.sqrt(re[b]*re[b]+im[b]*im[b]);spec[o+b]=m;if(m>mx)mx=m}
 if(f%120===0){busy('Listening… '+fmt(f/FPS)+' of '+fmt(dur),0.5*f/frames);await tick();if(my!==job)return false}}
 gS=300/mx;
+flux=new Float32Array(frames);let fm=0;
+for(let f=1;f<frames;f++){let v=0;const o=f*MAXB,q=o-MAXB;for(let b=2;b<MAXB;b++){const d=Math.log1p(spec[o+b]*gS)-Math.log1p(spec[q+b]*gS);if(d>0)v+=d}flux[f]=v;if(v>fm)fm=v}
+nearOn=new Uint8Array(frames);onsets=[];
+for(let f=1;f<frames-1;f++){let mx=true,sum=0,c=0;for(let k=Math.max(0,f-11);k<=Math.min(frames-1,f+11);k++){sum+=flux[k];c++;if(k!==f&&Math.abs(k-f)<=3&&flux[k]>flux[f])mx=false}
+if(mx&&flux[f]>1.3*sum/c+0.06*fm){onsets.push(f);for(let k=Math.max(0,f-3);k<=Math.min(frames-1,f+4);k++)nearOn[k]=1}}
 return true;
 }
 const HW=[1,.85,.7,.6,.5,.42,.35,.3],LH=[0,12,19.02,24,27.86,31.02,33.69,36];
 async function detect(my){
-cands=new Float32Array(frames*128);top=new Float32Array(frames);
-const PM=new Float32Array(48),PA=new Float32Array(48),A=new Float32Array(128*8),H=new Int8Array(48*8),NN=new Int16Array(48*8),used=new Uint8Array(128),FLOOR=0.8;
+cands=new Float32Array(frames*128);sal0=new Float32Array(frames*128);dev=new Float32Array(frames*128);top=new Float32Array(frames);
+const PM=new Float32Array(48),PA=new Float32Array(48),A=new Float32Array(128*8),DV=new Float32Array(128*8),H=new Int8Array(48*8),NN=new Int16Array(48*8),used=new Uint8Array(128),FLOOR=0.8;
 for(let f=0;f<frames;f++){
 const o=f*MAXB;let np=0,fm=0;
 for(let b=3;b<MAXB-1;b++){const v=spec[o+b];if(v>fm)fm=v}
@@ -229,11 +235,11 @@ if(v>l&&v>=r&&v>0.006*fm){const d=0.5*(l-r)/(l-2*v+r||1),fr=(b+d)*SR/N;if(fr<25)
 used.fill(0);
 for(let k=0;k<st.poly&&np;k++){
 A.fill(0);
-for(let p=0;p<np;p++)for(let h=0;h<8;h++){const m=PM[p]-LH[h],n=Math.round(m);if(n<st.lo||n>st.hi||used[n]||Math.abs(m-n)>0.4)continue;const i=n*8+h;if(PA[p]>A[i])A[i]=PA[p]}
+for(let p=0;p<np;p++)for(let h=0;h<8;h++){const m=PM[p]-LH[h],n=Math.round(m);if(n<st.lo||n>st.hi||used[n]||Math.abs(m-n)>0.4)continue;const i=n*8+h;if(PA[p]>A[i]){A[i]=PA[p];DV[i]=m-n}}
 let bn=-1,bs=FLOOR;
 for(let n=st.lo;n<=st.hi;n++){if(used[n])continue;let s=0,mc=0,f0=0;const i=n*8;for(let h=0;h<8;h++){const v=Math.log1p(A[i+h]*gS);s+=HW[h]*v;if(v>mc)mc=v;if(!h)f0=v}
-if(f0<0.35*mc)s*=0.6;if(s>bs){bs=s;bn=n}}
-if(bn<0)break;used[bn]=1;cands[f*128+bn]=bs;if(k===0)top[f]=bs;
+if(f0<0.35*mc)s*=0.6;if(k===0)sal0[f*128+n]=s;if(s>bs){bs=s;bn=n}}
+if(bn<0)break;used[bn]=1;cands[f*128+bn]=bs;{let bh=0;for(let h=1;h<3;h++)if(A[bn*8+h]>A[bn*8+bh])bh=h;dev[f*128+bn]=DV[bn*8+bh]}if(k===0)top[f]=bs;
 const ai=bn*8,E=new Float32Array(8);for(let h=0;h<8;h++){const a=A[ai+h],l=h?A[ai+h-1]:a,r=h<7?A[ai+h+1]:a;E[h]=Math.min(a,(l+a+r)/3)}
 for(let p=0;p<np;p++)for(let h=0;h<8;h++){if(Math.abs(PM[p]-LH[h]-bn)<=0.4){PA[p]=Math.max(0,PA[p]-E[h]*1.05);break}}}
 if(f%250===0){busy('Finding notes…',0.5+0.5*f/frames);await tick();if(my!==job)return false}}
@@ -243,16 +249,18 @@ function track(){
 const arr=[];for(let i=0;i<frames;i++)if(top[i]>0)arr.push(top[i]);arr.sort((a,b)=>a-b);
 const ref=arr.length?arr[Math.floor(arr.length*0.97)]:1,thr=st.thr*ref,minF=Math.max(1,Math.round(st.minMs/1000*FPS)),gap=2;
 const out=[];
-for(let n=st.lo;n<=st.hi;n++){let on=-1,last=-1,peak=0,p1=0,p2=0;
-const close=(a,b)=>{if(b-a+1>=minF)out.push({n,s:a/FPS,e:(b+1)/FPS,v:Math.min(127,Math.max(25,Math.round(30+97*peak/ref)))})};
-for(let f=0;f<frames;f++){const v=cands[f*128+n],act=v>=thr&&v>=0.2*top[f];
-if(act){
-if(on<0){on=f;peak=v}
-else if(f-last>gap){close(on,last);on=f;peak=v}
-else{const lo=Math.min(p1,p2);if(f-on>=minF&&v>1.6*lo&&v-lo>0.12*ref){close(on,f-1);on=f;peak=v}}
+const thrOff=thr*0.4;
+for(let n=st.lo;n<=st.hi;n++){let on=-1,last=-1,peak=0,p1=0,p2=0,c1=0,c2=0,lc=-99,na=0;
+const close=(a,b)=>{if(b-a+1>=minF&&na>=minF)out.push({n,s:a/FPS,e:(b+1)/FPS,v:Math.min(127,Math.max(25,Math.round(30+97*Math.min(1,peak/ref))))})};
+for(let f=0;f<frames;f++){const i=f*128+n,v=cands[i],s0=sal0[i];
+const startOk=v>=thr&&v>=0.2*top[f]&&(nearOn[f]||v>=0.6*ref);
+if(on<0){if(startOk){on=f;peak=v;last=f;lc=f;na=1}}
+else if(v>=thrOff||(s0>=thrOff&&f-lc<=8)){if(v>=thrOff){lc=f;na++}
+const lo=Math.min(p1,p2);
+const cl=Math.min(c1,c2);if(startOk&&nearOn[f]&&f-on>=Math.max(minF,5)&&((s0>1.1*lo&&s0-lo>0.06*ref)&&(v>1.5*cl&&v-cl>0.08*ref))){close(on,f-1);on=f;peak=v;na=1}
 if(v>peak)peak=v;last=f}
-else if(on>=0&&f-last>gap){close(on,last);on=-1}
-p2=p1;p1=act?v:0}
+else if(f-last>gap){close(on,last);on=-1;if(startOk){on=f;peak=v;last=f;lc=f;na=1}}
+p2=p1;p1=s0;c2=c1;c1=v}
 if(on>=0)close(on,last)}
 out.sort((a,b)=>a.s-b.s||a.n-b.n);raw=out;notes=cleanup(out);stats();
 }
@@ -278,6 +286,10 @@ let bs=0;const sc=[];for(let p=0.333;p<=1.0;p+=0.005){let s=0;for(let i=0;i<on.l
 sc.push([p,s]);if(s>bs)bs=s}for(const[p,s]of sc)if(s>=0.92*bs)return p;return 0}
 function cleanup(raw){
 fixes=0;let ns=raw.map(o=>({...o}));
+if($('cSing').checked){const sung=st.preset==='voice',fmed=[...flux].sort((a,b)=>a-b)[flux.length>>1]||1;ns=ns.filter(o=>{const a=Math.floor(o.s*FPS),b=Math.min(frames,Math.ceil(o.e*FPS));
+let sd=0,c=0,jit=0,pd=null;for(let f=a;f<b;f++){if(!cands[f*128+o.n])continue;const d=dev[f*128+o.n];sd+=d*d;c++;if(pd!==null)jit+=Math.abs(d-pd);pd=d}
+const spread=c?Math.sqrt(sd/c):0,jt=c>1?jit/(c-1):0;let on=0;for(let f=Math.max(0,a-3);f<=Math.min(frames-1,a+3);f++)if(flux[f]>on)on=flux[f];on/=fmed;
+const wobbly=(spread>0.12||jt>0.04)&&on<5,keep=sung?wobbly||spread>0.08:!wobbly;if(!keep)fixes++;return keep})}
 if($('cMerge').checked){ns.sort((a,b)=>a.n-b.n||a.s-b.s);const out=[];for(const o of ns){const l=out[out.length-1];if(l&&l.n===o.n&&o.s-l.e>0.04&&o.s-l.e<0.16&&o.v<=l.v){l.e=Math.max(l.e,o.e);fixes++}else out.push(o)}ns=out;
 ns.sort((a,b)=>a.s-b.s);const gone=new Set();
 for(let i=0;i<ns.length;i++){const o=ns[i],d=o.e-o.s;if(d>=0.15)continue;let host=-1,hd=0;
@@ -288,6 +300,8 @@ ns=ns.filter((_,i)=>!gone.has(i))}
 if($('cOver').checked){ns.sort((a,b)=>a.s-b.s);const kill=new Set();
 for(let i=0;i<ns.length;i++){const a=ns[i];for(let j=0;j<ns.length;j++){if(i===j)continue;const b=ns[j];if(b.s>a.s+0.1)break;const d=a.n-b.n;if(![12,19,24].includes(d))continue;
 if(Math.abs(a.s-b.s)>0.08)continue;const ov=Math.min(a.e,b.e)-Math.max(a.s,b.s);if(ov<0.5*(a.e-a.s))continue;if(a.v<b.v*0.55&&!kill.has(j)){kill.add(i);break}}}
+for(let i=0;i<ns.length;i++){if(kill.has(i))continue;const a=ns[i];for(let j=0;j<ns.length;j++){if(i===j||kill.has(j))continue;const b=ns[j];if(b.s>a.e)break;const d=Math.abs(a.n-b.n);if(d<1||d>2)continue;
+const ov=Math.min(a.e,b.e)-Math.max(a.s,b.s);if(ov<0.6*(a.e-a.s))continue;if(a.v<b.v*(d===1?0.85:0.6)&&b.s<=a.s+0.05){kill.add(i);break}}}
 fixes+=kill.size;ns=ns.filter((_,i)=>!kill.has(i))}
 keyInfo=findKey(ns);
 if($('cKey').checked&&keyInfo){const out=[];for(const o of ns){if(keyInfo.set.has(o.n%12)){out.push(o);continue}
@@ -324,7 +338,7 @@ $('chips').addEventListener('click',e=>{const b=e.target.closest('button');if(!b
 $('poly').addEventListener('input',e=>{st.poly=+e.target.value;syncCtl();later(redetect)});
 $('thr').addEventListener('input',e=>{st.thr=+e.target.value;syncCtl();if(cands)track()});
 $('minMs').addEventListener('input',e=>{st.minMs=+e.target.value;syncCtl();if(cands)track()});
-['cOver','cKey','cMerge','cSnap'].forEach(id=>$(id).addEventListener('change',()=>{if(cands){notes=cleanup(raw);stats()}}));
+['cSing','cOver','cKey','cMerge','cSnap'].forEach(id=>$(id).addEventListener('change',()=>{if(cands){notes=cleanup(raw);stats()}}));
 $('syn').addEventListener('input',()=>{syncCtl();if(master)master.gain.value=+$('syn').value});
 const setOrg=()=>{const v=+$('org').value;au.volume=v;au.muted=v===0};
 $('org').addEventListener('input',()=>{syncCtl();setOrg()});
