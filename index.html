@@ -293,7 +293,7 @@ const M=x16?await runModel(x16,my):null;if(my!==job)return;
 if(!await stft(x,my))return;
 for(const k of M?['voice']:PITCHED){Object.assign(st,cfg[k],{preset:k});scanLabel=PRE[k].label;if(!await detect(my))return;arraysFor=k;track()}
 scanLabel='';
-pickKinds(M&&await runKinds(x16,my));if(my!==job)return;
+pickKinds(M);
 if(M){modelOut=M;for(const k of MFAM.concat('drums')){mParts.add(k);redecode(k)}}else parts.drums=drumScan();
 setView(view);done();au.currentTime=0;lastT=0;
 }
@@ -473,44 +473,40 @@ const MAN={"offsets":[0,232,464,896,944,21680,21728,63200,63296,2164544,2164928,
 const MFAM=['piano','guitar','bass','lead'],MTH={piano:.5,guitar:.5,bass:.5,lead:.4},DORD=['kick','snare','hat','tom','crash'],DTH=[.5,.4,.5,.6,.4],MFPS=31.25;
 const sens={piano:0,guitar:0,bass:0,lead:0,drums:0},snapM={piano:false,guitar:false,bass:false,lead:false,drums:false},mParts=new Set();
 let modelOut=null,MW=null,engMode='',mInfo={};
-const SETS={notes:{url:MODEL_URL,parts:MODEL_PARTS,bytes:MODEL_BYTES,man:MAN,label:'Loading the trained note model… '},
-kinds:{url:'nc_kinds_v3_#.json',parts:4,bytes:13943376,man:{"offsets":[0,232,464,896,944,21680,21728,63200,63296,2164544,2164928,2607296,2607680,3050048,3050432,3492800,3493184,3935552,3935936,4378304,4378688,4821056,4821440,4959680,4960040,5219112,5219464,5228680],"dilations":[1,2,4,8,1,2],"total":5228704,"kinds":21,"kinds_pad":24},label:'Loading the instrument-type model… '}},MWS={};
-async function getModel(set='notes'){const S=SETS[set];
-if(MWS[set])return MWS[set];if(MWS[set]===false)return null;
-try{const N=S.parts,MODEL_BYTES=S.bytes,bins=[];let got=0;
-for(let k=1;k<=N;k++){const r=await fetch(S.url.replace('#',k));if(!r.ok)throw new Error('missing');let txt='';
-if(r.body&&r.body.getReader){const rd=r.body.getReader(),dec=new TextDecoder();for(;;){const{done:d,value}=await rd.read();if(d)break;txt+=dec.decode(value,{stream:true});got+=value.length;busy(S.label+(got/1048576).toFixed(1)+' of '+(MODEL_BYTES/1048576).toFixed(1)+' MB',Math.min(1,got/MODEL_BYTES))}}
+async function getModel(){
+if(MW)return MW;if(MW===false)return null;
+try{const N=MODEL_PARTS,bins=[];let got=0;
+for(let k=1;k<=N;k++){const r=await fetch(MODEL_URL.replace('#',k));if(!r.ok)throw new Error('missing');let txt='';
+if(r.body&&r.body.getReader){const rd=r.body.getReader(),dec=new TextDecoder();for(;;){const{done:d,value}=await rd.read();if(d)break;txt+=dec.decode(value,{stream:true});got+=value.length;busy('Loading the trained note model… '+(got/1048576).toFixed(1)+' of '+(MODEL_BYTES/1048576).toFixed(1)+' MB',Math.min(1,got/MODEL_BYTES))}}
 else{txt=await r.text();got+=txt.length}
 bins.push(atob(JSON.parse(txt).w));await tick()}
 const L=bins.reduce((a,b)=>a+b.length,0),u=new Uint8Array(L);let o=0;for(const s of bins){for(let i=0;i<s.length;i++)u[o+i]=s.charCodeAt(i);o+=s.length}
-if(L<S.man.total*2)throw new Error('short');MWS[set]={w:u.buffer};return MWS[set]}catch(e){MWS[set]=false;return null}}
-function runModel(x16,my,set='notes'){return new Promise(async res=>{
-const m=await getModel(set),MANX=SETS[set].man;if(!m||my!==job)return res(null);
-const lab=p=>busy((set==='notes'?'Finding notes with the trained model… ':'Listening for the instrument types… ')+Math.round(p*100)+'%',p);lab(0);
-const onMain=async()=>{try{res(await ncEngine().analyse(x16,m.w,MANX,WASM,async(p,mode)=>{engMode=mode;lab(p);await tick();if(my!==job)throw 0}))}catch(e){res(null)}};
+if(L<MAN.total*2)throw new Error('short');MW={w:u.buffer};return MW}catch(e){MW=false;return null}}
+function runModel(x16,my){return new Promise(async res=>{
+const m=await getModel();if(!m||my!==job)return res(null);
+const lab=p=>busy('Finding notes with the trained model… '+Math.round(p*100)+'%',p);lab(0);
+const onMain=async()=>{try{res(await ncEngine().analyse(x16,m.w,MAN,WASM,async(p,mode)=>{engMode=mode;lab(p);await tick();if(my!==job)throw 0}))}catch(e){res(null)}};
 let wk=null,got=false;
-try{const src='const ncEngine='+ncEngine.toString()+';const E=ncEngine();self.onmessage=async e=>{const m=e.data;try{const r=await E.analyse(m.x,m.w,m.man,m.wasm,(p,mode)=>self.postMessage({p,mode}));self.postMessage({r},[r.onset.buffer,r.frame.buffer,r.drums.buffer].concat(r.kinds?[r.kinds.buffer]:[]))}catch(err){self.postMessage({err:String(err)})}}';
+try{const src='const ncEngine='+ncEngine.toString()+';const E=ncEngine();self.onmessage=async e=>{const m=e.data;try{const r=await E.analyse(m.x,m.w,m.man,m.wasm,(p,mode)=>self.postMessage({p,mode}));self.postMessage({r},[r.onset.buffer,r.frame.buffer,r.drums.buffer])}catch(err){self.postMessage({err:String(err)})}}';
 wk=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})))}catch(e){wk=null}
 if(!wk)return onMain();
 wk.onmessage=e=>{const d=e.data;got=true;if(my!==job){wk.terminate();return res(null)}
 if(d.p!=null){engMode=d.mode;lab(d.p);return}wk.terminate();if(d.r)res(d.r);else onMain()};
 wk.onerror=()=>{wk.terminate();if(!got)onMain();else res(null)};
-wk.postMessage({x:x16,w:m.w,man:MANX,wasm:WASM});
+wk.postMessage({x:x16,w:m.w,man:MAN,wasm:WASM});
 })}
-// estimate where between two model steps (32 ms apart) the note really starts
-const subF=(a,b,c)=>{const d=a-2*b+c;return d<-1e-6?Math.max(-0.5,Math.min(0.5,0.5*(a-c)/d)):0};
 const clampTh=v=>Math.min(0.95,Math.max(0.08,v));
 function decodeFam(k){const M=modelOut,T=M.T,fi=MFAM.indexOf(k),th=clampTh(MTH[k]-sens[k]),out=[];
 for(let p=0;p<88;p++){const c=fi*88+p;let prev=null,pf=-9;
 for(let f=0;f<T;f++){const v=M.onset[f*352+c];if(v<=th)continue;const a=f?M.onset[(f-1)*352+c]:v,b=f<T-1?M.onset[(f+1)*352+c]:v;if(v<a||v<b||f-pf<2)continue;
 let e=f+1;while(e<T&&M.frame[e*352+c]>0.4)e++;
 if(prev&&prev.e>f/MFPS)prev.e=Math.max(prev.s+0.03,f/MFPS);
-prev={n:21+p,s:Math.max(0,(f+subF(a,v,b))/MFPS),e:Math.max(e,f+2)/MFPS,v:Math.min(127,Math.round(35+92*v))};out.push(prev);pf=f}}
+prev={n:21+p,s:f/MFPS,e:Math.max(e,f+2)/MFPS,v:Math.min(127,Math.round(35+92*v))};out.push(prev);pf=f}}
 return out.sort((a,b)=>a.s-b.s||a.n-b.n)}
 function decodeDrums(){const M=modelOut,T=M.T,out=[];
 for(let c=0;c<5;c++){const th=clampTh(DTH[c]-sens.drums);let pf=-9;
 for(let f=0;f<T;f++){const v=M.drums[f*5+c];if(v<=th)continue;const a=f?M.drums[(f-1)*5+c]:v,b=f<T-1?M.drums[(f+1)*5+c]:v;if(v<a||v<b||f-pf<2)continue;
-{const s0=Math.max(0,(f+subF(a,v,b))/MFPS);out.push({d:DORD[c],s:s0,e:s0+0.12,v:Math.min(127,Math.round(40+87*v))})}pf=f}}
+out.push({d:DORD[c],s:f/MFPS,e:f/MFPS+0.12,v:Math.min(127,Math.round(40+87*v))});pf=f}}
 return out.sort((a,b)=>a.s-b.s)}
 function redecode(k){if(!modelOut)return;let ns=k==='drums'?decodeDrums():decodeFam(k);
 const tp=findTempo(ns);if(snapM[k]&&tp){snapNotes(ns,tp);ns.sort((a,b)=>a.s-b.s||(a.n||0)-(b.n||0))}
@@ -710,20 +706,16 @@ if(info.loop){const W=Math.max(8,Math.round(32*sr/22050)),R=Math.round(0.02*sr);
 const cost=(ls,le)=>{let v=0;for(let i=-W;i<W;i++){const e=x[le+i]-x[ls+i];v+=e*e}return v};
 for(let i=0;i<info.notes.length;i++){const st=Math.round((i*info.slot+delay+info.onsets[i])*sr),ls=st+Math.round(info.loop[0]*sr),le0=st+Math.round(info.loop[1]*sr);
 let best=le0,bv=cost(ls,le0);if(le0+R+W<x.length)for(let c=le0-R;c<le0+R;c++){const v=cost(ls,c);if(v<bv){bv=v;best=c}}loops.push([ls/sr,best/sr])}}
-// how long each sound takes to swell to half volume: skip most of it so slow sounds still land on the beat
-const leads=info.onsets.map((o,i)=>{const st=Math.round((i*info.slot+delay+o)*sr),n=Math.min(Math.round(0.6*sr),x.length-st),w=Math.max(1,Math.round(0.005*sr));
-if(n<=w)return 0;const env=new Float32Array(n);let acc=0;for(let k=0;k<n;k++){acc+=x[st+k]*x[st+k];if(k>=w)acc-=x[st+k-w]*x[st+k-w];env[k]=acc}
-let pk=0;for(let k=0;k<n;k++)if(env[k]>pk)pk=env[k];let h=0;while(h<n&&env[h]<0.5*pk)h++;return Math.max(0,h/sr-0.008)});
-SP.buf[key]={b,info,delay,loops,leads}}catch(e){}finally{delete SP.pend[key]}})()}
-function playSample(key,n,d,vel,when){const S=SP.buf[key];if(!S)return false;const I=S.info,t=Math.max(ctx.currentTime,when||0);
+SP.buf[key]={b,info,delay,loops}}catch(e){}finally{delete SP.pend[key]}})()}
+function playSample(key,n,d,vel){const S=SP.buf[key];if(!S)return false;const I=S.info,t=ctx.currentTime;
 let j=0;for(let i=1;i<I.notes.length;i++)if(Math.abs(I.notes[i]-n)<Math.abs(I.notes[j]-n))j=i;
-const rate=2**((n-I.notes[j])/12),skip=(S.leads&&S.leads[j])||0,st=j*I.slot+S.delay+I.onsets[j],src=ctx.createBufferSource(),gn=ctx.createGain();
-src.buffer=S.b;src.playbackRate.value=rate;src.connect(gn).connect(master);const a=0.6*(vel/127);if(skip>0){gn.gain.setValueAtTime(0,t);gn.gain.linearRampToValueAtTime(a,t+0.008)}else gn.gain.setValueAtTime(a,t);
+const rate=2**((n-I.notes[j])/12),st=j*I.slot+S.delay+I.onsets[j],src=ctx.createBufferSource(),gn=ctx.createGain();
+src.buffer=S.b;src.playbackRate.value=rate;src.connect(gn).connect(master);const a=0.6*(vel/127);gn.gain.setValueAtTime(a,t);
 const rel=I.loop?0.25:0.12;let stop=t+Math.max(d,0.08);
-if(I.loop){src.loop=true;const lp=S.loops[j];src.loopStart=lp?lp[0]:st+I.loop[0];src.loopEnd=lp?lp[1]:st+I.loop[1]}else stop=Math.min(stop,t+(I.slot-I.onsets[j]-skip-0.1)/rate);
-src.start(t,st+skip);gn.gain.setValueAtTime(a,stop);gn.gain.setTargetAtTime(0,stop,rel/3);src.stop(stop+rel*2);return true}
-function playDrumSample(name,vel,when){const S=SP.buf.drums;if(!S)return false;const I=S.info,j=I.names.indexOf(name==='tom'?'tom':name);if(j<0)return false;
-const t=Math.max(ctx.currentTime,when||0),src=ctx.createBufferSource(),gn=ctx.createGain();src.buffer=S.b;src.connect(gn).connect(master);gn.gain.value=0.7*(vel/127);
+if(I.loop){src.loop=true;const lp=S.loops[j];src.loopStart=lp?lp[0]:st+I.loop[0];src.loopEnd=lp?lp[1]:st+I.loop[1]}else stop=Math.min(stop,t+(I.slot-I.onsets[j]-0.1)/rate);
+src.start(t,st);gn.gain.setValueAtTime(a,stop);gn.gain.setTargetAtTime(0,stop,rel/3);src.stop(stop+rel*2);return true}
+function playDrumSample(name,vel){const S=SP.buf.drums;if(!S)return false;const I=S.info,j=I.names.indexOf(name==='tom'?'tom':name);if(j<0)return false;
+const t=ctx.currentTime,src=ctx.createBufferSource(),gn=ctx.createGain();src.buffer=S.b;src.connect(gn).connect(master);gn.gain.value=0.7*(vel/127);
 src.start(t,j*I.slot+S.delay+I.onsets[j],I.slot-I.onsets[j]-0.05);return true}
 function sndOptions(){const k=st.preset,sel=$('snd');if(!sel)return;let h='';
 if(k==='drums')h='<option value="auto">Drum kit</option><option value="synth">Simple synth</option>';
@@ -733,12 +725,6 @@ sel.innerHTML=h;sel.value=kindSel[k]||'auto';
 $('sndTxt').textContent=k!=='drums'&&kindAuto[k]!=null&&!kindSel[k]?'Picked by the trained model from the sound of the recording. Choose another if it sounds wrong.':'';
 spLoad(kindFor(k))}
 $('snd').addEventListener('change',e=>{kindSel[st.preset]=e.target.value;sndOptions()});
-async function runKinds(x16,my){
-// listen to up to a minute of the song (six 10-second excerpts) with the round-3 model
-const SR16=16000,L=x16.length,win=10*SR16,gap=Math.round(0.3*SR16);let seg=x16;
-if(L>6*win){const parts=[];for(let i=0;i<6;i++){const a=Math.round((L-win)*(i+0.5)/6);parts.push(x16.subarray(a,a+win))}
-seg=new Float32Array(6*win+5*gap);parts.forEach((p,i)=>seg.set(p,i*(win+gap)))}
-try{return await runModel(seg,my,'kinds')}catch(e){return null}}
 function pickKinds(M){for(const k in kindAuto)delete kindAuto[k];if(!M||!M.kinds||M.nk!==KINDS.length)return;
 const T=M.T,nk=M.nk;MFAM.forEach((k,fi)=>{const sc=new Float64Array(nk);let tot=0;
 for(let t=0;t<T;t++){let w=0;const o=t*352+fi*88;for(let p=0;p<88;p++)if(M.frame[o+p]>w)w=M.frame[o+p];if(w<0.3)continue;tot+=w;for(let q=0;q<nk;q++)sc[q]+=w*M.kinds[t*nk+q]}
@@ -755,19 +741,19 @@ function env(g,t,a,att,dec,sus,rel){g.gain.setValueAtTime(0,t);g.gain.linearRamp
 function osc(type,f,t,stop,dest,gain=1){const o=ctx.createOscillator(),g=ctx.createGain();o.type=type;o.frequency.value=f;g.gain.value=gain;o.connect(g).connect(dest);o.start(t);o.stop(stop);return o}
 let nbuf=null;function noise(t,dur,dest,type,freq,q){if(!nbuf){nbuf=ctx.createBuffer(1,ctx.sampleRate,ctx.sampleRate);const d=nbuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
 const src=ctx.createBufferSource(),fl=ctx.createBiquadFilter();src.buffer=nbuf;fl.type=type;fl.frequency.value=freq;fl.Q.value=q||0.7;src.connect(fl).connect(dest);src.start(t);src.stop(t+dur)}
-function voice(n,d,vel,when){
+function voice(n,d,vel){
 if(!ctx||+$('syn').value<=0)return;
-{const key=kindFor(st.preset);if(key!=null){if(playSample(key,n,d,vel,when))return;spLoad(key)}}
-const k=st.preset,t=Math.max(ctx.currentTime,when||0),f=440*2**((n-69)/12),a=vel/127*0.22,g=ctx.createGain();g.connect(master);const rel=t+Math.max(d,.08),end=rel+.6;
+{const key=kindFor(st.preset);if(key!=null){if(playSample(key,n,d,vel))return;spLoad(key)}}
+const k=st.preset,t=ctx.currentTime,f=440*2**((n-69)/12),a=vel/127*0.22,g=ctx.createGain();g.connect(master);const rel=t+Math.max(d,.08),end=rel+.6;
 if(k==='guitar'){const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.setValueAtTime(f*8,t);lp.frequency.setTargetAtTime(f*2,t,0.25);lp.connect(g);osc('sawtooth',f,t,end,lp,0.6);osc('triangle',f,t,end,lp,0.6);env(g,t,a*1.1,.004,.5,.25,rel)}
 else if(k==='bass'){osc('sine',f,t,end,g);osc('triangle',f*2,t,end,g,0.25);env(g,t,a*1.6,.008,.4,.5,rel)}
 else if(k==='voice'||k==='lead'){const o=osc(k==='voice'?'triangle':'sawtooth',f,t,end,g,k==='voice'?1:0.35),lfo=ctx.createOscillator(),lg=ctx.createGain();lfo.frequency.value=5.5;lg.gain.value=f*0.006;lfo.connect(lg).connect(o.frequency);lfo.start(t);lfo.stop(end);env(g,t,a,.06,.6,.8,rel)}
 else{osc('triangle',f,t,end,g);osc('sine',f*2,t,end,g,0.25);env(g,t,a,.008,.3,.3,rel)}
 }
-function drumVoice(d,vel,when){
+function drumVoice(d,vel){
 if(!ctx||+$('syn').value<=0)return;
-if(kindFor('drums')){if(playDrumSample(d,vel,when))return;spLoad('drums')}
-const t=Math.max(ctx.currentTime,when||0),a=vel/127*0.5,g=ctx.createGain();g.connect(master);
+if(kindFor('drums')){if(playDrumSample(d,vel))return;spLoad('drums')}
+const t=ctx.currentTime,a=vel/127*0.5,g=ctx.createGain();g.connect(master);
 if(d==='kick'){const o=ctx.createOscillator();o.frequency.setValueAtTime(140,t);o.frequency.exponentialRampToValueAtTime(45,t+0.12);o.connect(g);g.gain.setValueAtTime(a*1.4,t);g.gain.exponentialRampToValueAtTime(0.001,t+0.35);o.start(t);o.stop(t+0.4)}
 else if(d==='snare'){g.gain.setValueAtTime(a,t);g.gain.exponentialRampToValueAtTime(0.001,t+0.2);noise(t,0.22,g,'bandpass',2200,0.6);const g2=ctx.createGain();g2.connect(master);g2.gain.setValueAtTime(a*0.6,t);g2.gain.exponentialRampToValueAtTime(0.001,t+0.1);osc('triangle',190,t,t+0.12,g2)}
 else if(d==='hat'){g.gain.setValueAtTime(a*0.5,t);g.gain.exponentialRampToValueAtTime(0.001,t+0.06);noise(t,0.07,g,'highpass',8000)}
@@ -795,20 +781,11 @@ function firstAfter(t){let a=0,b=notes.length;while(a<b){const m=(a+b)>>1;if(not
 const cv=$('cv'),g=cv.getContext('2d');let W=0,H=0,dpr=1;
 const ro=new ResizeObserver(()=>{dpr=window.devicePixelRatio||1;W=cv.clientWidth;H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr});ro.observe(cv);
 function rr(x,y,w,h,r){g.beginPath();if(g.roundRect)g.roundRect(x,y,w,h,Math.min(r,w/2,h/2));else g.rect(x,y,w,h);g.fill()}
-// a smooth clock for the recording: the media element only reports its position every few milliseconds
-let clk=null;const LA=0.12;
-function mediaNow(){const m=au.currentTime||0;if(!ctx||au.paused||au.seeking){clk=null;return m}
-const r=au.playbackRate||1,c=ctx.currentTime;if(!clk||clk.r!==r){clk={m,c,r};return m}
-const p=clk.m+(c-clk.c)*r;if(Math.abs(p-m)>0.05){clk={m,c,r};return m}clk.m+=(m-p)*0.05;return p}
 function frame(){
 requestAnimationFrame(frame);
-let t=mediaNow();
+let t=au.currentTime||0;
 if(loopB!=null&&!au.paused&&t>=loopB){t=loopA!=null?loopA:0;au.currentTime=t;lastT=t}
-if(!au.paused&&ctx){const r=au.playbackRate||1;if(t<lastT-LA*r-0.05||t>lastT+0.5)lastT=t;
-let upTo=t+LA*r;if(loopB!=null&&upTo>loopB)upTo=loopB;
-// schedule every note in the next 120 ms at its exact time on the audio clock
-for(let i=firstAfter(lastT);i<notes.length&&notes[i].s<=upTo;i++){const o=notes[i],when=ctx.currentTime+Math.max(0,(o.s-t)/r);if(o.d)drumVoice(o.d,o.v,when);else voice(o.n,(o.e-o.s)/r,o.v,when)}
-if(upTo>lastT)lastT=upTo}else lastT=t;
+if(!au.paused){if(t<lastT-0.05||t-lastT>0.5)lastT=t;else{const r=au.playbackRate||1;for(let i=firstAfter(lastT);i<notes.length&&notes[i].s<=t;i++){const o=notes[i];if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v)}lastT=t}}else lastT=t;
 $('time').textContent=fmt(t)+' / '+fmt(dur);if(document.activeElement!==$('seek'))$('seek').value=t;
 if(!W)return;
 g.setTransform(dpr,0,0,dpr,0,0);
