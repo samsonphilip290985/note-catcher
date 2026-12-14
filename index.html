@@ -70,6 +70,7 @@ input[type=range]{accent-color:var(--acc);height:44px}
 <button class="btn" id="la">Loop from here</button>
 <button class="btn" id="lb">Loop to here</button>
 <button class="btn" id="orgBtn" aria-pressed="false">Original song: off</button>
+<button class="btn" id="polBtn" aria-pressed="false" title="Play a cleaned-up arrangement of the found notes">Polished: off</button>
 <button class="btn" id="lc" hidden>Clear loop</button>
 <span id="loopTxt"></span>
 </div>
@@ -149,6 +150,7 @@ label.row em{font-style:normal;color:var(--mute);font-weight:400}
 <label class="row"><span>Played notes volume <em id="synV"></em></span><input id="syn" type="range" min="0" max="1" step="0.05" value="0.7"></label>
 <label class="row"><span>Instrument sound</span><select id="snd"></select></label>
 <p id="sndTxt"></p>
+<p id="polTxt"></p>
 <label class="row"><span>Original recording volume <em id="orgV"></em></span><input id="org" type="range" min="0" max="1" step="0.05" value="0"></label>
 <label class="row">Fall speed<select id="look"><option value="4">Slow</option><option value="2.6" selected>Normal</option><option value="1.6">Fast</option></select></label>
 <label class="row">Left / right hand split<select id="split"><option value="48">C3</option><option value="55">G3</option><option value="60" selected>C4 (middle C)</option><option value="67">G4</option></select></label>
@@ -285,7 +287,7 @@ p2=p1;p1=s0;c2=c1;c1=v}
 if(on>=0)close(on,last)}
 out.sort((a,b)=>a.s-b.s||a.n-b.n);raw=out;notes=cleanup(out);finishPart();
 }
-function finishPart(){const k=st.preset;if(PRE[k].tun)assignFrets(notes,PRE[k].tun);parts[k]=notes;rawParts[k]=raw;stats()}
+function finishPart(){const k=st.preset;if(PRE[k].tun)assignFrets(notes,PRE[k].tun);parts[k]=notes;rawParts[k]=raw;applyPolish()}
 async function run(x,x16){
 const my=++job;dur=x.length/SR;const view=st.preset;
 for(const k in parts)delete parts[k];modelOut=null;mParts.clear();arraysFor=null;
@@ -514,7 +516,7 @@ if(PRE[k].tun)assignFrets(ns,PRE[k].tun);
 const ki=k==='drums'?null:findKey(ns);
 if(k==='drums'){const c={};for(const o of ns)c[o.d]=(c[o.d]||0)+1;mInfo[k]=DRUMS.filter(d=>c[d.k]).map(d=>d.label+' '+c[d.k]).join(', ')+(tp?'. Beat ≈ '+Math.round(60/tp)+' bpm.':'.')}
 else mInfo[k]=(ki&&ns.length?'Detected key: '+ki.name+'. ':'')+(tp?'Beat ≈ '+Math.round(60/tp)+' bpm.':'');
-parts[k]=ns;if(st.preset===k){notes=ns;stats();syncModel()}}
+parts[k]=ns;if(st.preset===k){notes=ns;syncModel();applyPolish()}}
 function syncModel(){const k=st.preset;if(!mParts.has(k))return;
 $('mdlTxt').textContent=(k==='drums'?'Kick, snare, hi-hat, toms and crash found by the trained model.':'Notes found by the trained model.')+(engMode==='js'?' This device ran it in slower compatibility mode.':'');
 $('sens').value=sens[k];$('sensV').textContent=sens[k]===0?'Normal':(sens[k]>0?'More notes, +':'Fewer notes, −')+Math.round(Math.abs(sens[k])*20);
@@ -597,7 +599,7 @@ for(let i=0;i<ns.length;){let j=i;while(j<ns.length&&ns[j].s-ns[i].s<0.035)j++;c
 for(const o of grp){let best=null;for(let s=0;s<tun.length;s++){if(usedS.has(s))continue;const f=o.n-tun[s];if(f<0||f>MAXF)continue;const busy=lastOn[s]&&lastOn[s].e>t0+0.03?2.5:0;const c=(f===0?1.5:Math.abs(f-pos))+f*0.05+busy;if(!best||c<best.c)best={s,f,c}}
 if(best){o.str=best.s;o.fret=best.f;usedS.add(best.s);const p=lastOn[best.s];if(p&&p.e>o.s)p.e=Math.max(p.s+0.05,o.s);lastOn[best.s]=o}else o.str=undefined}
 const fr=grp.filter(o=>o.fret>0).map(o=>o.fret);if(fr.length)pos=0.6*pos+0.4*fr.reduce((a,b)=>a+b)/fr.length;i=j}}
-function setView(k){curView=k;st.preset=k;if(cfg[k])Object.assign(st,cfg[k]);notes=parts[k]||[];raw=rawParts[k]||[];
+function setView(k){curView=k;st.preset=k;if(cfg[k])Object.assign(st,cfg[k]);notes=parts[k]||[];raw=rawParts[k]||[];applyPolish(true);
 const dr=k==='drums',md=mParts.has(k);document.querySelectorAll('.pitched').forEach(el=>el.hidden=dr||md);document.querySelector('.mdl').hidden=!md;$('drumNote').hidden=!dr||md;syncModel();sndOptions();$('split').closest('label').hidden=PRE[k].view!=='keys';
 lastT=au.currentTime||0;syncCtl();stats()}
 /* ---------- UI state ---------- */
@@ -688,6 +690,72 @@ setSrc(wav(x));job--;await run(x,x16);
 }
 $('demo').addEventListener('click',demo);
 
+/* ---------- polished playback ---------- */
+// A cleaned-up arrangement of the found notes. Note start times are never moved, so it stays in step with the recording.
+let polishOn=false,revSend=null;const polCache={},polInfo={};
+function polishedFor(k){const src=parts[k];if(!src)return[];const c=polCache[k];if(c&&c.src===src)return c.out;
+const r=k==='drums'?polishDrums(src):polishPitched(src,k);polCache[k]={src,out:r.out};polInfo[k]=r.info;return r.out}
+function applyPolish(keepTxt){const k=st.preset;notes=polishOn&&parts[k]?polishedFor(k):(parts[k]||notes||[]);
+if(polishOn&&parts[k]){const i=polInfo[k]||{};$('polTxt').textContent='Polished: '+[i.removed?i.removed+' stray note'+(i.removed>1?'s':'')+' removed':'',i.added?i.added+' missed hit'+(i.added>1?'s':'')+' filled in':'',i.joined?'notes joined and held smoothly':''].filter(Boolean).join(', ')+'. Note timing is unchanged.'}
+else $('polTxt').textContent='';lastT=au.currentTime||0;stats()}
+$('polBtn').addEventListener('click',()=>{polishOn=!polishOn;const b=$('polBtn');b.textContent='Polished: '+(polishOn?'on':'off');b.setAttribute('aria-pressed',polishOn);
+if(revSend)revSend.gain.value=polishOn?0.22:0;applyPolish()});
+const median=a=>{if(!a.length)return 0;const b=[...a].sort((x,y)=>x-y);return b[b.length>>1]};
+function polishPitched(src,k){
+let ns=src.map(o=>({...o})).sort((a,b)=>a.s-b.s||a.n-b.n);const n0=ns.length,mono=k==='bass'||k==='voice';
+const tp=findTempo(src)||0.5,key=findKey(src),vmed=median(ns.map(o=>o.v)),drop=new Set();
+// 1. quick re-strikes of the same note (a flicker in detection) become one note
+const byP={};for(const o of ns)(byP[o.n]=byP[o.n]||[]).push(o);
+for(const p in byP){const a=byP[p];for(let i=1;i<a.length;i++){const x=a[i-1],y=a[i];if(drop.has(x))continue;if(y.s-x.e<0.05&&y.s-x.s<0.09){x.e=Math.max(x.e,y.e);x.v=Math.max(x.v,y.v);drop.add(y)}}}
+ns=ns.filter(o=>!drop.has(o));
+// group notes that start together (within 40 ms)
+const near=(o,f)=>{const r=[];for(const q of ns){if(q.s>o.s+0.04)break;if(q!==o&&Math.abs(q.s-o.s)<=0.04&&f(q))r.push(q)}return r};
+for(const o of ns){if(drop.has(o))continue;
+ // 2. faint octave / twelfth echoes of a stronger note started at the same moment
+ if(near(o,q=>!drop.has(q)&&q.v>o.v/0.6&&[12,19,24,-12].includes(o.n-q.n)).length){drop.add(o);continue}
+ // 3. a quiet note a semitone away from a stronger one played at the same time
+ if(near(o,q=>!drop.has(q)&&Math.abs(q.n-o.n)<=1&&q.n!==o.n&&q.v>o.v*1.25).length){drop.add(o);continue}
+ // 4. weak notes outside the song's key
+ if(key&&!key.set.has(o.n%12)&&(o.v<vmed||o.e-o.s<0.15)){drop.add(o);continue}
+ // 5. faint isolated blips
+ if(o.e-o.s<0.08&&o.v<vmed){let alone=true;for(const q of ns){if(q.s>o.s+0.3)break;if(q!==o&&Math.abs(q.s-o.s)<0.3){alone=false;break}}if(alone)drop.add(o)}}
+ns=ns.filter(o=>!drop.has(o));
+// 6. single-line parts: one note at a time (keep the stronger, trim the other)
+if(mono){const keep=[];for(const o of ns){const prev=keep[keep.length-1];if(prev&&o.s-prev.s<0.04){if(o.v>prev.v*1.2||(k==='bass'&&o.n<prev.n&&o.v>prev.v*0.8))keep[keep.length-1]=o;continue}if(prev&&prev.e>o.s)prev.e=o.s;keep.push(o)}ns=keep}
+// 7. fill gaps: join melody notes, hold chords until the next chord (like a sustain pedal)
+let joined=0;const starts=[...new Set(ns.map(o=>Math.round(o.s*50)/50))].sort((a,b)=>a-b);
+const nextStart=t=>{let lo=0,hi=starts.length;while(lo<hi){const m=(lo+hi)>>1;if(starts[m]<=t+0.03)lo=m+1;else hi=m}return lo<starts.length?starts[lo]:null};
+const nextSame={};for(let i=ns.length-1;i>=0;i--){const o=ns[i];o._ns=nextSame[o.n]!=null?nextSame[o.n]:null;nextSame[o.n]=o.s}
+for(const o of ns){const nx=nextStart(o.s);let target=null;
+ if(mono||k==='lead'){if(nx!=null&&nx-o.e>0&&nx-o.e<0.6*tp)target=nx-0.01}
+ else if(nx!=null&&nx-o.e>0&&nx-o.e<tp)target=nx-0.01;
+ if(target!=null){if(o._ns!=null)target=Math.min(target,o._ns-0.01);target=Math.min(target,o.s+Math.max(o.e-o.s,0)+2*tp);if(target>o.e+0.02){o.e=target;joined++}}delete o._ns}
+// 8. even out the loudness: no harsh spikes, no near-silent notes
+const vs=ns.map(o=>o.v);for(let i=0;i<ns.length;i++){const loc=median(vs.slice(Math.max(0,i-6),i+7));ns[i].v=Math.max(50,Math.min(110,Math.round(0.6*vs[i]+0.4*loc)))}
+if(PRE[k]&&PRE[k].tun)assignFrets(ns,PRE[k].tun);
+return{out:ns,info:{removed:n0-ns.length,added:0,joined}}}
+function polishDrums(src){
+const hs=src.map(o=>({...o})).sort((a,b)=>a.s-b.s),n0=hs.length,tp=findTempo(src);if(!tp||hs.length<16)return{out:hs,info:{}};
+const g=tp/4;let ph=0,bp=1e9;for(let t=0;t<g;t+=g/16){let e=0;for(const o of hs){const r=(o.s-t)/g;e+=Math.abs(r-Math.round(r))}if(e<bp){bp=e;ph=t}}
+const slotOf=o=>{const r=(o.s-ph)/g,q=Math.round(r);return Math.abs(r-q)<0.35?q:null};
+const drop=new Set(),add=[];
+for(const d of DRUMS.map(x=>x.k)){const H=hs.filter(o=>o.d===d);if(H.length<8)continue;
+ const grid=new Map(),offs=[],vs=H.map(o=>o.v);for(const o of H){const q=slotOf(o);if(q==null)continue;grid.set(q,o);offs.push(o.s-(ph+q*g))}
+ const off=median(offs),vmed=median(vs),b0=Math.floor(Math.min(...grid.keys())/16),b1=Math.floor(Math.max(...grid.keys())/16);
+ const count=b=>{let c=0;for(let s=0;s<16;s++)if(grid.has(b*16+s))c++;return c};
+ for(let b=b0;b<=b1;b++){const nb=[];for(let x=b-4;x<=b+4;x++)if(x!==b&&x>=b0&&x<=b1&&count(x)>0)nb.push(x);if(nb.length<4)continue;
+  const mean=nb.reduce((a,x)=>a+count(x),0)/nb.length;if(count(b)<0.5*mean)continue;   // this bar isn't playing the pattern
+  for(let s=0;s<16;s++){const has=nb.filter(x=>grid.has(x*16+s)),frac=has.length/nb.length,me=grid.get(b*16+s);
+   if(!me&&frac>=0.75){let t=ph+(b*16+s)*g+off;
+    // only fill where the model also heard a faint hit of this drum (just under its usual cut-off); place it where the model heard it
+    const ci=DORD.indexOf(d),M=modelOut;let ok=false;
+    if(M&&ci>=0){const f0=Math.round(t*MFPS);let bp=0,bf=f0;for(let f=f0-2;f<=f0+2;f++){if(f<0||f>=M.T)continue;const v=M.drums[f*5+ci];if(v>bp){bp=v;bf=f}}if(bp>=0.1){ok=true;t=bf/MFPS}}
+    else ok=frac>=0.9&&nb.length>=6;
+    if(ok&&t>0&&t<dur)add.push({d,s:t,e:t+0.12,v:Math.round(median(has.map(x=>grid.get(x*16+s).v))*0.9),filled:1})}
+   else if(me&&frac<=0.12&&me.v<vmed*0.8)drop.add(me)}}}
+const out=hs.filter(o=>!drop.has(o)).concat(add).sort((a,b)=>a.s-b.s);
+return{out,info:{removed:drop.size,added:add.length,joined:0}}}
+
 /* ---------- instrument sounds (samples) ---------- */
 const KINDS=[['Grand piano','piano',0],['Electric piano','piano',4],['Harpsichord / clavinet','piano',6],['Nylon guitar','guitar',24],['Steel acoustic guitar','guitar',25],['Clean electric guitar','guitar',27],['Distorted guitar','guitar',29],['Acoustic bass','bass',32],['Electric bass','bass',33],['Slap bass','bass',36],['Synth bass','bass',38],['Organ','lead',16],['Mallets & bells','lead',11],['Strings','lead',48],['Harp & plucked','lead',46],['Brass','lead',61],['Sax & reeds','lead',65],['Flute & pipes','lead',73],['Synth lead','lead',81],['Synth pad','lead',89],['Choir & voice','lead',52]];
 const KDEF={piano:0,guitar:4,bass:8,lead:13,voice:20},kindSel={},kindAuto={};
@@ -733,7 +801,9 @@ if(tot<5)return;let b=-1;for(let q=0;q<nk;q++)if(KINDS[q][1]===k&&(b<0||sc[q]>sc
 /* ---------- synth ---------- */
 let ctx=null,master=null;
 function ensureCtx(){
-if(!ctx){const C=window.AudioContext||window.webkitAudioContext;if(!C)return;ctx=new C();master=ctx.createGain();const cp=ctx.createDynamicsCompressor();master.connect(cp).connect(ctx.destination)}
+if(!ctx){const C=window.AudioContext||window.webkitAudioContext;if(!C)return;ctx=new C();master=ctx.createGain();const cp=ctx.createDynamicsCompressor();master.connect(cp).connect(ctx.destination);
+try{const L=Math.round(ctx.sampleRate*1.8),ir=ctx.createBuffer(2,L,ctx.sampleRate);for(let c=0;c<2;c++){const d=ir.getChannelData(c);for(let i=0;i<L;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/L,3)*(i<ctx.sampleRate*0.01?i/(ctx.sampleRate*0.01):1)}
+const cv=ctx.createConvolver();cv.buffer=ir;revSend=ctx.createGain();revSend.gain.value=polishOn?0.22:0;master.connect(revSend).connect(cv).connect(cp)}catch(e){revSend=null}}
 master.gain.value=+$('syn').value;if(ctx.state==='suspended')ctx.resume();spLoad(kindFor(st.preset));
 if(!orgGain&&ctx.createMediaElementSource){try{const src=ctx.createMediaElementSource(au);orgGain=ctx.createGain();src.connect(orgGain).connect(ctx.destination);setOrg()}catch(e){orgGain=null}}
 }
@@ -841,7 +911,7 @@ function mtrk(ns,ch,prog,name){const ev=[];for(const o of ns){const n=o.d?DRUMS.
 ev.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const nb=[...new TextEncoder().encode(name)];const tr=[0,0xFF,0x03,...vl(nb.length),...nb];if(ch!==9)tr.push(0,0xC0|ch,prog);let last=0;
 for(const[t,on,n,v]of ev){tr.push(...vl(t-last),(on?0x90:0x80)|ch,n,v);last=t}tr.push(0,0xFF,0x2F,0);return [0x4D,0x54,0x72,0x6B,(tr.length>>>24)&255,(tr.length>>>16)&255,(tr.length>>>8)&255,tr.length&255,...tr]}
 function midi(all){const ks=all?Object.keys(parts).filter(k=>parts[k]&&parts[k].length):[st.preset];const tempo=[0x4D,0x54,0x72,0x6B,0,0,0,11,0,0xFF,0x51,3,0x07,0xA1,0x20,0,0xFF,0x2F,0];
-let body=[...tempo];ks.forEach((k,i)=>{const ch=k==='drums'?9:PITCHED.indexOf(k);body.push(...mtrk(k===st.preset?notes:parts[k],ch,progFor(k),PRE[k].label))});
+let body=[...tempo];ks.forEach((k,i)=>{const ch=k==='drums'?9:PITCHED.indexOf(k);body.push(...mtrk(k===st.preset?notes:(polishOn?polishedFor(k):parts[k]),ch,progFor(k),PRE[k].label))});
 const n=ks.length+1,h=[0x4D,0x54,0x68,0x64,0,0,0,6,0,1,(n>>8)&255,n&255,0x01,0xE0];return new Uint8Array([...h,...body])}
 const CRC=new Uint32Array(256).map((_,n)=>{let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;return c});
 function zip(name,data){
