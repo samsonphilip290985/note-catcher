@@ -24,6 +24,7 @@ button{cursor:pointer}
 .wrap{max-width:1240px;margin:0 auto;padding:0 16px}
 input[type=range]{accent-color:var(--acc);height:44px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#tuLog{margin:.5em 0 0;padding-left:1.2em;font-size:.85em;line-height:1.45;max-height:22em;overflow:auto}#tuLog li{margin:.25em 0}#tuLog .head{list-style:none;margin-left:-1.2em;font-weight:600;margin-top:.8em}#tuLog .good{color:#2e7d4f}#tuLog .bad{color:#b3261e}
 </style>
 </head>
 <body>
@@ -158,6 +159,23 @@ label.row em{font-style:normal;color:var(--mute);font-weight:400}
 <label class="row">Left / right hand split<select id="split"><option value="48">C3</option><option value="55">G3</option><option value="60" selected>C4 (middle C)</option><option value="67">G4</option></select></label>
 <label class="chk"><input type="checkbox" id="names" checked> Show note names</label>
 <p>You hear only the notes found for the chosen instrument. Turn the original up to compare and spot anything missed.</p>
+</section>
+
+<section class="card" id="tuCard">
+<h2>Auto tune-up</h2>
+<p>Give it a link to a zip of songs, or pick a zip or songs on your phone. It plays each song's extracted parts and then the original through the phone speaker, records both with the microphone and compares them. It adjusts the playback settings and repeats until the two match closely, then moves on to the next song. Put the phone down in a quiet room, keep the volume steady, and leave the app open.</p>
+<label class="row"><span>Instrument</span><select id="tuK"></select></label>
+<label class="row"><span>Listen to</span><select id="tuClip"><option value="60" selected>One minute of each song</option><option value="all">The whole song</option></select></label>
+<label class="row"><span>Rounds per song, at most</span><select id="tuR"><option>4</option><option selected>6</option><option>10</option></select></label>
+<label class="row"><span>Close enough at</span><select id="tuT"><option value="85">85 / 100</option><option value="90" selected>90 / 100</option><option value="95">95 / 100</option></select></label>
+<label class="row"><span>Link to a zip of songs</span></label>
+<input type="url" id="tuUrl" placeholder="https://… (Dropbox, GitHub, Google Drive or any direct link)" style="width:100%;box-sizing:border-box;padding:.6em;margin:.2em 0 .5em;border-radius:8px;border:1px solid #8884;background:transparent;color:inherit">
+<button class="btn main" id="tuLink">Start from link</button>
+<button class="btn" id="tuGo">Choose a zip or songs</button>
+<input type="file" id="tuFiles" accept="audio/*,video/*,.zip,application/zip,application/x-zip-compressed" multiple hidden>
+<button class="btn" id="tuReset">Forget learned settings</button>
+<p id="tuTxt"></p>
+<ol id="tuLog"></ol>
 </section>
 
 <section class="card">
@@ -476,6 +494,14 @@ const WASM=Uint8Array.from(atob('AGFzbQEAAAABFANgAAF/YAF/AGAIf39/f39/f38AAwsKAAA
 const MAN={"offsets":[0,232,464,896,944,21680,21728,63200,63296,2164544,2164928,2607296,2607680,3050048,3050432,3492800,3493184,3935552,3935936,4378304,4378688,4821056,4821440,4959680,4960040,5219112],"dilations":[1,2,4,8,1,2],"total":5219464},MODEL_URL='nc_model_weights_v4_#.json',MODEL_PARTS=4,MODEL_BYTES=13918708;
 const MFAM=['piano','guitar','bass','lead'],MTH={piano:.5,guitar:.5,bass:.5,lead:.4},DORD=['kick','snare','hat','tom','crash'],DTH=[.5,.3,.4,.7,.6],MFPS=31.25;
 const sens={},SENS_DEF={s:-0.15,f:0.2};for(const k of ['piano','guitar','bass','lead','drums'])sens[k]={...SENS_DEF};const busyCache={};
+const TUNE_DEF=k=>k==='piano'?{lo:4,mid:-4,hi:4,rel:.4,ft:.25,vx:1.6}:{lo:0,mid:0,hi:0,rel:.12,ft:.4,vx:1.6},TUNE={};for(const k of ['piano','guitar','bass','lead','drums','voice'])TUNE[k]=TUNE_DEF(k);
+// settings found by the phone app's auto tune-up: per song, and learned defaults for new songs
+const TS={get(){try{return JSON.parse(localStorage.getItem('nc_tune')||'{}')}catch(e){return{}}},put(v){try{localStorage.setItem('nc_tune',JSON.stringify(v))}catch(e){}}};
+let songKey='';
+function applyTuning(key){const d=TS.get(),own=(d.songs||{})[key]||{},def=d.defaults||{};
+for(const k of Object.keys(TUNE)){const x=own[k]||def[k];if(sens[k])sens[k]=x&&x.sens?{...x.sens}:{...SENS_DEF};TUNE[k]=Object.assign(TUNE_DEF(k),x&&x.tune||{});
+if(k==='voice'&&typeof cfg!=='undefined'&&cfg.voice)Object.assign(cfg.voice,{poly:PRE.voice.poly,thr:0.22,minMs:80},x&&x.det||{})}
+for(const k in busyCache)delete busyCache[k];return !!(d.songs||{})[key]}
 snapM={piano:false,guitar:false,bass:false,lead:false,drums:false},mParts=new Set();
 let modelOut=null,MW=null,engMode='',mInfo={};
 async function getModel(){
@@ -511,7 +537,7 @@ function thAt(base,k){const S=sens[k],b=busyness(k);return f=>clampTh(base-(S.s+
 function decodeFam(k){const M=modelOut,T=M.T,fi=MFAM.indexOf(k),thf=thAt(MTH[k],k),out=[];
 for(let p=0;p<88;p++){const c=fi*88+p;let prev=null,pf=-9;
 for(let f=0;f<T;f++){const v=M.onset[f*352+c];if(v<=thf(f))continue;const a=f?M.onset[(f-1)*352+c]:v,b=f<T-1?M.onset[(f+1)*352+c]:v;if(v<a||v<b||f-pf<2)continue;
-const ft=k==='piano'?0.25:0.4;let e=f+1;while(e<T&&M.frame[e*352+c]>ft)e++;
+const ft=(TUNE[k]||TUNE_DEF(k)).ft;let e=f+1;while(e<T&&M.frame[e*352+c]>ft)e++;
 if(prev&&prev.e>f/MFPS)prev.e=Math.max(prev.s+0.03,f/MFPS);
 prev={n:21+p,s:f/MFPS,e:Math.max(e,f+2)/MFPS,v:Math.min(127,Math.round(35+92*v))};out.push(prev);pf=f}}
 return out.sort((a,b)=>a.s-b.s||a.n-b.n)}
@@ -660,7 +686,7 @@ const oc=new OfflineAudioContext(1,Math.max(1,Math.ceil(d*SR)),SR),src=oc.create
 src.buffer=ab;src.connect(oc.destination);src.start();
 const r=await oc.startRendering();if(my!==job)return;
 const x16=await to16k(ab,d);if(my!==job)return;
-base=file.name.replace(/\.[^.]+$/,'');
+base=file.name.replace(/\.[^.]+$/,'');songKey=file.name+'|'+file.size;applyTuning(songKey);
 $('fname').textContent='Now showing: '+file.name+(ab.duration>480?' (first 8 minutes)':'');
 setSrc(file);job--;await run(r.getChannelData(0),x16);
 }catch(e){busy('That file couldn\'t be read as audio. Try MP3, WAV, M4A or MP4.',0)}
@@ -704,7 +730,7 @@ $('demo').addEventListener('click',demo);
 /* ---------- matching the recording: tone and loudness ---------- */
 let toneA=null,toneB=null,eqLo=null,eqMid=null,eqHi=null,autoToneHz=8000;
 function isPianoSound(){const x=kindFor(st.preset);if(typeof x==='number'&&KINDS[x])return KINDS[x][1]==='piano';return st.preset==='piano'}
-function setEq(){if(!eqLo)return;const on=isPianoSound();eqLo.gain.value=on?4:0;eqMid.gain.value=on?-4:0;eqHi.gain.value=on?4:0}
+function setEq(){if(!eqLo)return;const T=TUNE[st.preset]||TUNE_DEF('');eqLo.gain.value=T.lo;eqMid.gain.value=T.mid;eqHi.gain.value=T.hi}
 function measureTone(){if(!spec||!frames)return;const sum=new Float64Array(MAXB);for(let f=0;f<frames;f++){const o=f*MAXB;for(let b=4;b<MAXB;b++){const m=spec[o+b];sum[b]+=m*m}}
 let tot=0;for(let b=4;b<MAXB;b++)tot+=sum[b];let acc=0,b85=MAXB-1;for(let b=4;b<MAXB;b++){acc+=sum[b];if(acc>=0.85*tot){b85=b;break}}
 autoToneHz=Math.max(2000,Math.min(14000,4.5*b85*SR/N));setTone()}
@@ -807,11 +833,11 @@ const cost=(ls,le)=>{let v=0;for(let i=-W;i<W;i++){const e=x[le+i]-x[ls+i];v+=e*
 for(let i=0;i<info.notes.length;i++){const st=Math.round((i*info.slot+delay+info.onsets[i])*sr),ls=st+Math.round(info.loop[0]*sr),le0=st+Math.round(info.loop[1]*sr);
 let best=le0,bv=cost(ls,le0);if(le0+R+W<x.length)for(let c=le0-R;c<le0+R;c++){const v=cost(ls,c);if(v<bv){bv=v;best=c}}loops.push([ls/sr,best/sr])}}
 SP.buf[key]={b,info,delay,loops}}catch(e){}finally{delete SP.pend[key]}})()}
-function playSample(key,n,d,vel){const S=SP.buf[key];if(!S)return false;const I=S.info,t=ctx.currentTime;
+function playSample(key,n,d,vel,kk){const S=SP.buf[key];if(!S)return false;const I=S.info,t=ctx.currentTime;
 let j=0;for(let i=1;i<I.notes.length;i++)if(Math.abs(I.notes[i]-n)<Math.abs(I.notes[j]-n))j=i;
 const rate=2**((n-I.notes[j])/12),st=j*I.slot+S.delay+I.onsets[j],src=ctx.createBufferSource(),gn=ctx.createGain();
-src.buffer=S.b;src.playbackRate.value=rate;src.connect(gn).connect(master);const a=0.75*Math.pow(vel/127,1.6);gn.gain.setValueAtTime(a,t);
-const rel=I.loop?0.25:(I.family==='piano'?0.4:0.12);let stop=t+Math.max(d,0.08);
+src.buffer=S.b;src.playbackRate.value=rate;src.connect(gn).connect(master);const TT=TUNE[kk||st.preset]||TUNE_DEF(''),a=0.75*Math.pow(vel/127,TT.vx);gn.gain.setValueAtTime(a,t);
+const rel=I.loop?0.25:TT.rel;let stop=t+Math.max(d,0.08);
 if(I.loop){src.loop=true;const lp=S.loops[j];src.loopStart=lp?lp[0]:st+I.loop[0];src.loopEnd=lp?lp[1]:st+I.loop[1]}else stop=Math.min(stop,t+(I.slot-I.onsets[j]-0.1)/rate);
 src.start(t,st);gn.gain.setValueAtTime(a,stop);gn.gain.setTargetAtTime(0,stop,rel/3);src.stop(stop+rel*2);return true}
 function playDrumSample(name,vel){const S=SP.buf.drums;if(!S)return false;const I=S.info,j=I.names.indexOf(name==='tom'?'tom':name);if(j<0)return false;
@@ -845,10 +871,10 @@ function env(g,t,a,att,dec,sus,rel){g.gain.setValueAtTime(0,t);g.gain.linearRamp
 function osc(type,f,t,stop,dest,gain=1){const o=ctx.createOscillator(),g=ctx.createGain();o.type=type;o.frequency.value=f;g.gain.value=gain;o.connect(g).connect(dest);o.start(t);o.stop(stop);return o}
 let nbuf=null;function noise(t,dur,dest,type,freq,q){if(!nbuf){nbuf=ctx.createBuffer(1,ctx.sampleRate,ctx.sampleRate);const d=nbuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
 const src=ctx.createBufferSource(),fl=ctx.createBiquadFilter();src.buffer=nbuf;fl.type=type;fl.frequency.value=freq;fl.Q.value=q||0.7;src.connect(fl).connect(dest);src.start(t);src.stop(t+dur)}
-function voice(n,d,vel){
+function voice(n,d,vel,kk){kk=kk||st.preset;
 if(!ctx||+$('syn').value<=0)return;
-{const key=kindFor(st.preset);if(key!=null){if(playSample(key,n,d,vel))return;spLoad(key)}}
-const k=st.preset,t=ctx.currentTime,f=440*2**((n-69)/12),a=vel/127*0.22,g=ctx.createGain();g.connect(master);const rel=t+Math.max(d,.08),end=rel+.6;
+{const key=kindFor(kk);if(key!=null){if(playSample(key,n,d,vel,kk))return;spLoad(key)}}
+const k=kk,t=ctx.currentTime,f=440*2**((n-69)/12),a=vel/127*0.22,g=ctx.createGain();g.connect(master);const rel=t+Math.max(d,.08),end=rel+.6;
 if(k==='guitar'){const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.setValueAtTime(f*8,t);lp.frequency.setTargetAtTime(f*2,t,0.25);lp.connect(g);osc('sawtooth',f,t,end,lp,0.6);osc('triangle',f,t,end,lp,0.6);env(g,t,a*1.1,.004,.5,.25,rel)}
 else if(k==='bass'){osc('sine',f,t,end,g);osc('triangle',f*2,t,end,g,0.25);env(g,t,a*1.6,.008,.4,.5,rel)}
 else if(k==='voice'||k==='lead'){const o=osc(k==='voice'?'triangle':'sawtooth',f,t,end,g,k==='voice'?1:0.35),lfo=ctx.createOscillator(),lg=ctx.createGain();lfo.frequency.value=5.5;lg.gain.value=f*0.006;lfo.connect(lg).connect(o.frequency);lfo.start(t);lfo.stop(end);env(g,t,a,.06,.6,.8,rel)}
@@ -866,7 +892,7 @@ else{const o=ctx.createOscillator();o.frequency.setValueAtTime(220,t);o.frequenc
 }
 
 /* ---------- transport ---------- */
-let lastT=0,loopA=null,loopB=null;
+let lastT=0,loopA=null,loopB=null,allParts=false;
 const PLAY='<path d="M7 4l13 8-13 8z"/>',PAUSE='<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>';
 function setIco(){const p=!au.paused;$('ico').innerHTML=p?PAUSE:PLAY;$('play').setAttribute('aria-label',p?'Pause':'Play')}
 async function toggle(){ensureCtx();if(au.paused){if(dur&&au.currentTime>=dur-0.05)au.currentTime=0;lastT=au.currentTime;try{await au.play()}catch(e){}}else au.pause();setIco()}
@@ -889,7 +915,10 @@ function frame(){
 requestAnimationFrame(frame);
 let t=au.currentTime||0;
 if(loopB!=null&&!au.paused&&t>=loopB){t=loopA!=null?loopA:0;au.currentTime=t;lastT=t}
-if(!au.paused){if(t<lastT-0.05||t-lastT>0.5)lastT=t;else{const r=au.playbackRate||1;for(let i=firstAfter(lastT);i<notes.length&&notes[i].s<=t;i++){const o=notes[i];if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v)}lastT=t}}else lastT=t;
+if(!au.paused){if(t<lastT-0.05||t-lastT>0.5)lastT=t;else{const r=au.playbackRate||1;
+if(allParts){for(const k of Object.keys(parts)){const ns=parts[k];if(!ns||!ns.length)continue;let a=0,b=ns.length;while(a<b){const m=(a+b)>>1;if(ns[m].s<=lastT)a=m+1;else b=m}
+for(let i=a;i<ns.length&&ns[i].s<=t;i++){const o=ns[i];if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,k)}}}
+else for(let i=firstAfter(lastT);i<notes.length&&notes[i].s<=t;i++){const o=notes[i];if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v)}lastT=t}}else lastT=t;
 $('time').textContent=fmt(t)+' / '+fmt(dur);if(document.activeElement!==$('seek'))$('seek').value=t;
 if(!W)return;
 g.setTransform(dpr,0,0,dpr,0,0);
@@ -988,6 +1017,215 @@ loadFile(new File(chunks,'Recording '+new Date().toLocaleTimeString([], {hour:'2
 mr.start(500);recT0=Date.now();$('rec').textContent='Stop recording';
 recIv=setInterval(()=>{const s=(Date.now()-recT0)/1000;$('recTxt').textContent='Recording… '+fmt(s);if(s>=480)mr.stop()},250);
 });
+/* ---------- auto tune-up: phone speaker plays, phone mic listens ---------- */
+const TU={run:false,stop:false};
+const tuSleep=ms=>new Promise(r=>setTimeout(r,ms));
+const tuWait=(fn,ms)=>new Promise((ok,no)=>{const t0=Date.now(),iv=setInterval(()=>{if(TU.stop){clearInterval(iv);no(new Error('stopped'))}else if(fn()){clearInterval(iv);ok()}else if(Date.now()-t0>ms){clearInterval(iv);no(new Error('timeout'))}},200)});
+function tuSay(t){$('tuTxt').textContent=t}
+function tuLog(t,cls){const li=document.createElement('li');li.textContent=t;if(cls)li.className=cls;$('tuLog').appendChild(li);li.scrollIntoView({block:'nearest'})}
+const TU_PARTS=['piano','guitar','bass','lead','voice','drums'];
+// the range of the sound each part lives in: both recordings are judged only there, so the other instruments in the original matter less
+const TU_RANGE={piano:[60,5000],guitar:[80,5000],bass:[30,400],lead:[150,6000],voice:[150,4000],drums:[30,8000]};
+$('tuK').innerHTML='<option value="all" selected>All instruments and vocals</option>'+TU_PARTS.map(k=>`<option value="${k}">${PRE[k].label}${k==='voice'?' (incl. harmonies)':''}</option>`).join('');
+
+async function tuMic(){
+const s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1}});
+const src=ctx.createMediaStreamSource(s),sp=ctx.createScriptProcessor(4096,1,1),z=ctx.createGain();z.gain.value=0;const buf=[];let on=false;
+sp.onaudioprocess=e=>{if(on)buf.push(new Float32Array(e.inputBuffer.getChannelData(0)))};src.connect(sp);sp.connect(z);z.connect(ctx.destination);
+return{start(){buf.length=0;on=true},stop(){on=false;const L=buf.reduce((a,b)=>a+b.length,0),x=new Float32Array(L);let o=0;for(const b of buf){x.set(b,o);o+=b.length}return x},
+close(){try{sp.disconnect();src.disconnect();z.disconnect()}catch(e){}s.getTracks().forEach(t=>t.stop())}}}
+
+async function tuToSR(x,sr){if(!x.length)return x;const oc=new OfflineAudioContext(1,Math.ceil(x.length*SR/sr),SR),b=oc.createBuffer(1,x.length,sr);b.copyToChannel(x,0);
+const s=oc.createBufferSource();s.buffer=b;s.connect(oc.destination);s.start();return(await oc.startRendering()).getChannelData(0)}
+
+// one pass: play either the extracted part or the original out loud, and record it
+async function tuPass(mode,t0,L,mic){
+au.pause();const org0=$('org').value;
+if(mode==='orig'){master.gain.value=0;$('org').value=1}else{master.gain.value=+$('syn').value||0.7;$('org').value=0}
+allParts=mode==='band';if(allParts&&eqLo){eqLo.gain.value=eqMid.gain.value=eqHi.gain.value=0}
+syncCtl();setOrg();au.currentTime=t0;lastT=t0;await tuSleep(500);
+mic.start();await tuSleep(300);try{await au.play()}catch(e){}
+const end=Date.now()+L*1000;try{await tuWait(()=>Date.now()>=end||au.paused,L*1000+8000)}catch(e){}
+au.pause();await tuSleep(800);const x=mic.stop();allParts=false;setEq();
+master.gain.value=+$('syn').value;$('org').value=org0;syncCtl();setOrg();
+if(TU.stop)throw new Error('stopped');return tuToSR(x,ctx.sampleRate)}
+
+// what we measure in a recording: attacks, harmony, tone balance, loudness swings, how long notes ring
+const TU_BANDS=[[30,120],[120,250],[250,500],[500,1000],[1000,2000],[2000,4000],[4000,8000]];
+function tuFeats(x,lo=30,hi=8000){
+let ss=0;for(let i=0;i<x.length;i++)ss+=x[i]*x[i];const g=0.1/Math.sqrt(ss/Math.max(1,x.length)+1e-12);
+const H=512,n=Math.max(1,Math.floor((x.length-N)/H)+1),nb=Math.min(N/2,Math.ceil(hi*N/SR)+1),b0=Math.max(1,Math.floor(lo*N/SR));
+const re=new Float64Array(N),im=new Float64Array(N),w=new Float32Array(N);for(let i=0;i<N;i++)w[i]=0.5-0.5*Math.cos(2*Math.PI*i/N);
+const pc=new Int8Array(nb),bi=new Int8Array(nb);for(let b=0;b<nb;b++){const f=b*SR/N;pc[b]=f>60&&f<4000?((Math.round(12*Math.log2(f/440))%12)+12)%12:-1;bi[b]=TU_BANDS.findIndex(([lo,hi])=>f>=lo&&f<hi)}
+const prev=new Float32Array(nb),env=new Float32Array(n),en=new Float32Array(n),ch=new Float32Array(n*12),band=new Float64Array(7);
+for(let f=0;f<n;f++){const o=f*H;for(let i=0;i<N;i++){re[i]=(x[o+i]||0)*g*w[i];im[i]=0}fft(re,im);let fl=0,e=0;
+for(let b=b0;b<nb;b++){const m2=re[b]*re[b]+im[b]*im[b],l=Math.log1p(100*Math.sqrt(m2));if(f)fl+=Math.max(0,l-prev[b]);prev[b]=l;e+=m2;if(pc[b]>=0)ch[f*12+pc[b]]+=m2;if(bi[b]>=0)band[bi[b]]+=m2}
+env[f]=fl;en[f]=e}
+const fps=SR/H,W=Math.round(fps),pk=[];let acc=0;const avg=new Float32Array(n);
+for(let f=0;f<n;f++){acc+=env[f];if(f>=W)acc-=env[f-W];avg[f]=acc/Math.min(f+1,W)}
+for(let f=3;f<n-3;f++){let mx=true;for(let d=-3;d<=3;d++)if(env[f+d]>env[f])mx=false;if(mx&&env[f]>1.5*avg[f]+1e-3)pk.push(f)}
+const inR=TU_BANDS.map(([a,b])=>b>lo&&a<hi);return{n,fps,env,en,ch,band,pk,inR}}
+
+function tuCompare(O,A){
+const fps=O.fps,R=Math.round(3*fps),z=v=>{let m=0,s=0;for(const x of v)m+=x;m/=v.length;for(const x of v)s+=(x-m)**2;s=Math.sqrt(s/v.length)||1;return Array.from(v,x=>(x-m)/s)};
+const eo=z(O.env),ea=z(A.env);let best=-1e9,lag=0;
+for(let l=-R;l<=R;l++){let c=0;for(let i=0;i<eo.length;i++){const j=i+l;if(j>=0&&j<ea.length)c+=eo[i]*ea[j]}if(c>best){best=c;lag=l}}
+const T=Math.min(O.n,A.n-lag),at=f=>f+lag;
+// harmony, 2 s blocks
+const blk=Math.round(2*fps),sims=[];
+for(let s=0;s+blk<=T;s+=blk){const a=new Float64Array(12),o=new Float64Array(12);for(let f=s;f<s+blk;f++){const g=at(f);if(g<0||g>=A.n)continue;for(let c=0;c<12;c++){o[c]+=O.ch[f*12+c];a[c]+=A.ch[g*12+c]}}
+let d=0,na=0,no=0;for(let c=0;c<12;c++){d+=a[c]*o[c];na+=a[c]*a[c];no+=o[c]*o[c]}if(na>0&&no>0)sims.push(d/Math.sqrt(na*no))}
+sims.sort((p,q)=>p-q);const harm=sims.length?sims[sims.length>>1]:0;
+// attack density, 4 s windows; busiest quarter of the original vs the rest
+const Wn=Math.round(4*fps),rows=[];const cnt=(pk,s,e)=>pk.filter(f=>f>=s&&f<e).length;
+for(let s=0;s+Wn<=T;s+=Wn)rows.push([cnt(O.pk,s,s+Wn),cnt(A.pk,s+lag,s+lag+Wn)]);
+const so=rows.map(r=>r[0]).sort((p,q)=>p-q),cut=so[Math.floor(so.length*0.75)]||0;let bo=0,ba=0,qo=0,qa=0;
+for(const[o,a]of rows){if(o>=cut&&o>0){bo+=o;ba+=a}else{qo+=o;qa+=a}}
+const busy=bo?ba/bo:1,quiet=qo?qa/qo:1;
+// tone balance by band (relative to each recording's own total)
+const rel=B=>{const t=B.reduce((p,q,i)=>p+(O.inR[i]?q:0),0)||1;return Array.from(B,v=>10*Math.log10((v||1e-12)/t))},ro=rel(O.band),ra=rel(A.band),tone=ra.map((v,i)=>O.inR[i]?v-ro[i]:0);
+// loudness swings and sustain
+const dyn=F=>{const v=[];const k=Math.max(1,Math.round(0.1*fps));for(let f=0;f+k<=F.n;f+=k){let s=0;for(let i=f;i<f+k;i++)s+=F.en[i];v.push(10*Math.log10(s/k+1e-12))}v.sort((p,q)=>p-q);const top=v[v.length-1];const u=v.filter(x=>x>top-60);return u[Math.floor(u.length*.95)]-u[Math.floor(u.length*.05)]};
+const sus=F=>{const k=Math.round(0.3*fps),r=[];for(const p of F.pk)if(p+k<F.n)r.push(F.en[p+k]/(F.en[p+1]+1e-12));r.sort((a,b)=>a-b);return r.length?r[r.length>>1]:1};
+const dd=dyn(A)-dyn(O),ds=sus(A)-sus(O);
+const nin=O.inR.filter(Boolean).length||1,mt=tone.reduce((p,q)=>p+Math.abs(q),0)/nin;
+const sc={harm:30*Math.max(0,Math.min(1,(harm-0.7)/0.3)),dens:25*Math.max(0,1-(Math.abs(Math.log(busy||.01))+Math.abs(Math.log(quiet||.01)))/0.6),
+tone:20*Math.max(0,1-mt/8),dyn:10*Math.max(0,1-Math.abs(dd)/12),sus:15*Math.max(0,1-Math.abs(ds)/0.3)};
+return{score:Math.round(sc.harm+sc.dens+sc.tone+sc.dyn+sc.sus),sc,harm,busy,quiet,tone,dd,ds,lagMs:Math.round(lag/fps*1000)}}
+
+// nudge the settings towards the original; returns what was changed, in words
+const tuCl=(v,a,b)=>Math.max(a,Math.min(b,v)),tuR2=v=>Math.round(v*100)/100;
+async function tuVoiceRedetect(){const k0=st.preset;if(k0!=='voice')setView('voice');Object.assign(st,cfg.voice);arraysFor=null;if(await ensureArrays()){track();done()}if(k0!=='voice')setView(k0)}
+
+// Stage 1, one part on its own. The original has every instrument in it, so only what a single part can fairly be
+// judged on is changed: whether it thins out more in busy passages than in calm ones, its tone inside its own range,
+// how many voices sing at once, and (within limits) sustain and loudness contrast.
+async function tuAdjustSolo(k,m){const S=sens[k],T=TUNE[k],D=TUNE_DEF(k),did=[];let re=false;const shape=m.busy/(m.quiet||1);
+if(k==='voice'){const c=cfg.voice;let det=false;
+if(shape<0.9&&c.thr>0.06){c.thr=tuR2(c.thr-0.02);det=true;did.push('catches more sung notes in busy passages')}
+if(m.harm<0.88&&shape>0.85&&shape<1.2&&c.poly<4){c.poly++;det=true;did.push('listens for '+c.poly+' voices at once (harmonies)')}
+else if(m.harm>0.95&&c.poly>1&&m.busy>1.2){c.poly--;det=true;did.push('listens for fewer voices at once')}
+if(det)await tuVoiceRedetect()}
+else if(S){if(shape<0.9&&S.f<0.4){S.f=tuR2(tuCl(S.f+0.05,-0.4,0.4));re=true;did.push('more sensitive in busy passages')}
+else if(shape>1.15&&S.f>S.s){S.f=tuR2(tuCl(S.f-0.05,-0.4,0.4));re=true;did.push('less sensitive in busy passages')}}
+if(k!=='drums'){const d=m.tone,pair=(a,b)=>(O=>O)(((m.inR[a]?d[a]:0)+(m.inR[b]?d[b]:0))/((m.inR[a]?1:0)+(m.inR[b]?1:0)||1)),
+lo=pair(1,2),mid=pair(3,4),hi=pair(5,6),step=v=>tuCl(-0.5*v,-2,2);
+if(Math.abs(lo)>1.5){T.lo=tuR2(tuCl(T.lo+step(lo),D.lo-6,D.lo+6));did.push(lo<0?'warmer':'less boomy')}
+if(Math.abs(mid)>1.5){T.mid=tuR2(tuCl(T.mid+step(mid),D.mid-6,D.mid+6));did.push(mid<0?'more body':'less boxy')}
+if(Math.abs(hi)>1.5){T.hi=tuR2(tuCl(T.hi+step(hi),D.hi-6,D.hi+6));did.push(hi<0?'brighter':'softer top')}
+if(m.ds<-0.1&&T.rel<D.rel+0.6){T.rel=tuR2(T.rel+0.1);if(T.ft>D.ft-0.15){T.ft=tuR2(T.ft-0.05);re=true}did.push('notes ring longer')}
+else if(m.ds>0.1&&T.rel>D.rel*0.5){T.rel=tuR2(T.rel-0.05);if(T.ft<D.ft+0.1){T.ft=tuR2(T.ft+0.05);re=true}did.push('notes a little shorter')}
+if(m.dd<-4&&T.vx<D.vx+0.4){T.vx=tuR2(T.vx+0.2);did.push('bigger loud/soft contrast')}
+else if(m.dd>4&&T.vx>D.vx-0.4){T.vx=tuR2(T.vx-0.2);did.push('smaller loud/soft contrast')}}
+if(re&&k!=='voice')redecode(k);setEq();return did}
+
+// Stage 2, the whole band at once against the original: a fair comparison, so overall sensitivity is set here.
+async function tuAdjustBand(ks,m){const did=[];let ch=false,vo=false;
+const up=m.busy<0.95,dn=m.busy>1.12,cq=m.quiet>1.08,lq=m.quiet<0.9;
+for(const k of ks){const S=sens[k];if(k==='voice'){const c=cfg.voice;
+if(up&&c.thr>0.06){c.thr=tuR2(c.thr-0.02);vo=true}else if(dn&&c.thr<0.58){c.thr=tuR2(c.thr+0.02);vo=true}
+if(cq&&c.minMs<300){c.minMs+=20;vo=true}else if(lq&&c.minMs>40){c.minMs-=10;vo=true}continue}
+if(!S)continue;if(up&&S.f<0.4){S.f=tuR2(S.f+0.05);ch=true}else if(dn&&S.f>-0.4){S.f=tuR2(S.f-0.05);ch=true}
+if(cq&&S.s>-0.4){S.s=tuR2(S.s-0.05);ch=true}else if(lq&&S.s<0.4){S.s=tuR2(S.s+0.05);ch=true}if(ch)redecode(k)}
+if(vo)await tuVoiceRedetect();
+if(up)did.push('more notes in busy passages');if(dn)did.push('fewer notes in busy passages');if(cq)did.push('fewer stray notes in calm passages');if(lq)did.push('more notes in calm passages');
+return(ch||vo)?did:[]}
+
+function tuSnap(k){return{sens:sens[k]?{...sens[k]}:undefined,tune:{...TUNE[k]},det:k==='voice'?{poly:cfg.voice.poly,thr:cfg.voice.thr,minMs:cfg.voice.minMs}:undefined}}
+async function tuRestore(k,b){if(b.sens)sens[k]={...b.sens};TUNE[k]={...b.tune};if(k==='voice'){Object.assign(cfg.voice,b.det);await tuVoiceRedetect()}else redecode(k);setEq()}
+function tuLine(r,m,O,band){const tdb=Math.round(m.tone.reduce((p,q)=>p+Math.abs(q),0)/(O.inR.filter(Boolean).length||1)*10)/10;
+return `Round ${r}: ${band?m.score+'/100 · ':''}harmony ${m.harm.toFixed(2)} · busy ${Math.round(m.busy*100)}% · calm ${Math.round(m.quiet*100)}% · tone off ${tdb} dB · sustain ${m.ds>=0?'+':''}${m.ds.toFixed(2)}`}
+
+async function tuPart(k,X,t0,L,mic,R,tag){
+const[lo,hi]=TU_RANGE[k],O=tuFeats(X,lo,hi);setView(k);
+const have=(parts[k]||[]).filter(o=>o.s>=t0&&o.s<t0+L).length;
+if(have<5){tuLog(`${PRE[k].label}: hardly any notes in this part of the song, skipped.`);return false}
+tuLog(PRE[k].label+' on its own','head');let best=null,flat=0;
+for(let r=1;r<=R;r++){tuSay(`${tag} · ${PRE[k].label}, round ${r}: playing the extracted part and recording it…`);
+const m=tuCompare(O,tuFeats(await tuPass('app',t0,L,mic),lo,hi));m.inR=O.inR;
+// on its own a part can't match the whole mix, so it is judged on shape: busy-vs-calm balance, harmony, tone in its range
+const q=Math.abs(Math.log((m.busy||.01)/(m.quiet||.01)))+m.tone.reduce((p,v)=>p+Math.abs(v),0)/40+(k==='voice'?Math.max(0,0.95-m.harm):0);
+const line=tuLine(r,m,O,false);if(!best||q<best.q-0.01){best={q,...tuSnap(k)};flat=0}else flat++;
+if(flat>=2||r===R){tuLog(line+(flat>=2?' → no longer improving':' → done'));break}
+const did=await tuAdjustSolo(k,m);tuLog(line+(did.length?' → '+did.join(', '):' → nothing to change'));if(!did.length)break}
+await tuRestore(k,best);return true}
+
+async function tuBand(ks,X,t0,L,mic,R,target,tag){
+const O=tuFeats(X,30,8000);tuLog('Whole band together','head');let best=null,flat=0,start=null;
+for(let r=1;r<=R;r++){tuSay(`${tag} · whole band, round ${r}: playing every extracted part together and recording it…`);
+const m=tuCompare(O,tuFeats(await tuPass('band',t0,L,mic)));if(start==null)start=m.score;
+const line=tuLine(r,m,O,true);if(!best||m.score>best.score+0.5){best={score:m.score,s:Object.fromEntries(ks.map(k=>[k,tuSnap(k)]))};flat=0}else flat++;
+if(m.score>=target){tuLog(line+' → close enough','good');break}
+if(flat>=2||r===R){tuLog(line+(flat>=2?' → no longer improving':' → last round'));break}
+const did=await tuAdjustBand(ks,m);tuLog(line+(did.length?' → '+did.join(', '):' → nothing left to adjust'));if(!did.length)break}
+for(const k of ks)await tuRestore(k,best.s[k]);return{score:best.score,start}}
+
+// remember this song's best settings, and learn defaults for new songs from every song where tuning helped
+function tuSave(key,ks,res){const d=TS.get();d.songs=d.songs||{};const own=d.songs[key]=d.songs[key]||{};
+for(const k of ks)own[k]={...tuSnap(k),score:res.score,start:res.start};
+d.defaults=d.defaults||{};let nL=0;
+for(const k of ks){const L=Object.values(d.songs).map(x=>x[k]).filter(x=>x&&x.score>x.start);nL=Math.max(nL,L.length);if(!L.length)continue;
+const avg=f=>Math.round(L.reduce((p,x)=>p+f(x),0)/L.length*100)/100,D=TUNE_DEF(k),e={tune:Object.fromEntries(Object.keys(D).map(q=>[q,avg(x=>x.tune[q]??D[q])]))};
+if(L.some(x=>x.sens))e.sens={s:avg(x=>x.sens?x.sens.s:SENS_DEF.s),f:avg(x=>x.sens?x.sens.f:SENS_DEF.f)};
+if(k==='voice')e.det={poly:Math.round(avg(x=>x.det?x.det.poly:1)),thr:avg(x=>x.det?x.det.thr:0.22),minMs:Math.round(avg(x=>x.det?x.det.minMs:80)/10)*10};
+d.defaults[k]=e}
+TS.put(d);return nL}
+
+async function tuRun(files){
+const sel=$('tuK').value,R=+$('tuR').value,target=+$('tuT').value,clip=$('tuClip').value;
+ensureCtx();if(!ctx){tuSay('This phone can\'t play audio here.');return}
+let mic;try{mic=await(window.tuMicHook||tuMic)()}catch(e){tuSay('Microphone access was refused. Allow it in your phone\'s settings for this app, then try again.');return}
+let lock=null;try{lock=await navigator.wakeLock.request('screen')}catch(e){}
+TU.run=true;TU.stop=false;$('tuGo').textContent='Stop';$('tuLink').disabled=true;$('tuLog').innerHTML='';const summary=[];
+try{for(let si=0;si<files.length;si++){const it=files[si],tag=`Song ${si+1} of ${files.length}`;
+tuSay(tag+': unpacking '+it.name+'…');const file=it instanceof File?it:await it.load();
+tuSay(tag+': finding notes in '+file.name+'…');await loadFile(file);await tuWait(()=>$('ov').hidden,600000);
+if(!modelOut){tuLog(file.name+': the trained model couldn\'t run on this song, skipped.','bad');continue}
+const sd=au.duration||0,L=clip==='all'?Math.min(sd,480):Math.min(60,sd),t0=clip==='all'?0:Math.max(0,Math.min(sd-L,sd*0.25));
+tuLog(`${file.name} · ${fmt(t0)}–${fmt(t0+L)}`,'head');
+tuSay(tag+': playing the original out loud and recording it…');const X=await tuPass('orig',t0,L,mic);
+const ks=[];for(const k of(sel==='all'?TU_PARTS:[sel]))if(await tuPart(k,X,t0,L,mic,Math.min(R,4),tag))ks.push(k);
+if(!ks.length){tuLog(file.name+': nothing to tune.','bad');continue}
+const res=await tuBand(ks,X,t0,L,mic,R,target,tag),nL=tuSave(songKey,ks,res);
+summary.push(`${file.name}: ${res.score}/100`);
+tuLog(`${file.name}: whole band ${res.score}/100 (started at ${res.start}). Saved for this song`+(nL?`; new songs now start from what ${nL} tuned song${nL>1?'s':''} taught.`:'.'),'good')}
+tuSay((files.length>1?'All songs done. ':'Done. ')+summary.join(' · '))}
+catch(e){console.error(e);tuSay(e.message==='stopped'?'Stopped. Settings are saved for the songs that finished.':'Tune-up stopped: '+e.message)}
+finally{au.pause();allParts=false;mic.close();try{lock&&lock.release()}catch(e){}TU.run=false;$('tuGo').textContent='Choose a zip or songs';$('tuLink').disabled=false;master.gain.value=+$('syn').value;setEq()}}
+
+// ---- zip files: read the list of songs, unpack each one only when its turn comes ----
+const TU_AUDIO=/\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|mp4|webm|aif|aiff)$/i;
+async function tuZip(blob,label){const buf=await blob.arrayBuffer(),u=new Uint8Array(buf),dv=new DataView(buf);let e=-1;
+for(let i=u.length-22;i>=Math.max(0,u.length-65557);i--)if(dv.getUint32(i,true)===0x06054b50){e=i;break}
+if(e<0)throw new Error(label+' isn\'t a zip file');const n=dv.getUint16(e+10,true),td=new TextDecoder();let p=dv.getUint32(e+16,true);const out=[];
+for(let k=0;k<n;k++){if(dv.getUint32(p,true)!==0x02014b50)break;
+const m=dv.getUint16(p+10,true),cs=dv.getUint32(p+20,true),fl=dv.getUint16(p+28,true),xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),lo=dv.getUint32(p+42,true),name=td.decode(u.subarray(p+46,p+46+fl));p+=46+fl+xl+cl;
+const base=name.split('/').pop();if(!base||base.startsWith('.')||name.includes('__MACOSX')||!TU_AUDIO.test(base)||(m!==0&&m!==8)||cs===0xFFFFFFFF)continue;
+out.push({name:base,load:async()=>{const ds=lo+30+dv.getUint16(lo+26,true)+dv.getUint16(lo+28,true),raw=u.subarray(ds,ds+cs);
+const data=m===0?raw:new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());return new File([data],base)}})}
+return out.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}))}
+async function tuExpand(list){const out=[];for(const f of list){if(/\.zip$/i.test(f.name)||/zip/.test(f.type)){out.push(...await tuZip(f,f.name))}else if(TU_AUDIO.test(f.name)||/^(audio|video)\//.test(f.type))out.push(f)}return out}
+async function tuStart(list){if(!list.length){tuSay('No songs found. Use MP3, WAV, M4A, OGG or FLAC files, or a zip of them.');return}
+tuSay(`Found ${list.length} song${list.length>1?'s':''}. Starting…`);tuRun(list)}
+// share links from common sites, turned into direct downloads
+function tuDirect(u){let m;
+if((m=u.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?.*id=)([\w-]+)/)))return'https://drive.google.com/uc?export=download&id='+m[1];
+if(/dropbox\.com/.test(u))return u.replace(/([?&])dl=0/,'$1dl=1').replace(/^(?!.*[?&](dl|raw)=)(.*)$/,'$2'+(u.includes('?')?'&':'?')+'dl=1');
+if((m=u.match(/github\.com\/([^/]+)\/([^/]+)\/blob\/(.+)$/)))return`https://raw.githubusercontent.com/${m[1]}/${m[2]}/${m[3]}`;return u}
+async function tuFromLink(){let u=$('tuUrl').value.trim();if(!u)return;if(!/^https?:\/\//i.test(u))u='https://'+u;
+const url=tuDirect(u);tuSay('Downloading the zip…');let r;
+try{r=await fetch(url)}catch(e){tuSay('That site won\'t let apps download from it directly. Open the link in your browser, download the zip, then tap "Choose a zip or songs" and pick it from Downloads.');return}
+if(!r.ok){tuSay(`The download failed (${r.status}). Check the link is shared publicly, or download the zip and choose it from your phone instead.`);return}
+const tot=+r.headers.get('content-length')||0,rd=r.body.getReader(),parts=[];let got=0;
+for(;;){const{done:d,value}=await rd.read();if(d)break;parts.push(value);got+=value.length;tuSay('Downloading the zip… '+(got/1048576).toFixed(1)+(tot?' of '+(tot/1048576).toFixed(1):'')+' MB')}
+const blob=new Blob(parts);try{const name=decodeURIComponent((url.split('?')[0].split('/').pop())||'download.zip');
+const list=/\.zip$/i.test(name)||!TU_AUDIO.test(name)?await tuZip(blob,'The downloaded file'):[new File([blob],name)];tuStart(list)}
+catch(e){tuSay(e.message+'. If the link opens a web page instead of the file, download the zip in your browser and choose it from your phone instead.')}}
+$('tuGo').addEventListener('click',()=>{if(TU.run){TU.stop=true;tuSay('Stopping…');return}$('tuFiles').click()});
+$('tuFiles').addEventListener('change',async e=>{const f=[...e.target.files];e.target.value='';if(!f.length)return;try{tuStart(await tuExpand(f))}catch(er){tuSay(er.message+'.')}});
+$('tuLink').addEventListener('click',()=>{if(!TU.run)tuFromLink()});
+$('tuReset').addEventListener('click',async()=>{TS.put({});applyTuning(songKey);if(modelOut)for(const k of mParts)redecode(k);setEq();if(st.preset==='voice'){Object.assign(st,cfg.voice);arraysFor=null;if(await ensureArrays()){track();done()}}tuSay('Learned settings forgotten. Every song now starts from the factory settings.')});
+
 if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 
 demo();
