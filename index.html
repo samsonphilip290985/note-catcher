@@ -137,8 +137,8 @@ label.row em{font-style:normal;color:var(--mute);font-weight:400}
 </div>
 <div class="mdl" hidden>
 <p id="mdlTxt"></p>
-<label class="row"><span>Sensitivity in slow parts <em id="sensSV"></em></span><input id="sensS" type="range" min="-0.25" max="0.25" step="0.05" value="-0.1"></label>
-<label class="row"><span>Sensitivity in busy parts <em id="sensFV"></em></span><input id="sensF" type="range" min="-0.25" max="0.25" step="0.05" value="0.2"></label>
+<label class="row"><span>Sensitivity in slow parts <em id="sensSV"></em></span><input id="sensS" type="range" min="-0.4" max="0.4" step="0.05" value="-0.1"></label>
+<label class="row"><span>Sensitivity in busy parts <em id="sensFV"></em></span><input id="sensF" type="range" min="-0.4" max="0.4" step="0.05" value="0.2"></label>
 <p>The app blends between the two as the music gets busier or calmer. Stray notes in calm passages? Lower the first. Missing notes in fast runs? Raise the second.</p>
 <label class="chk"><input type="checkbox" id="mSnap"> Snap notes to the beat</label>
 <p id="mFix"></p>
@@ -718,7 +718,7 @@ for(const o of ns){const f0=Math.max(0,Math.floor(o.s*FPS));let best=0;
   if(e>best)best=e}
  db.push(20*Math.log10(best+1e-9))}
 const so=[...db].sort((a,b)=>a-b),lo=so[Math.floor(so.length*0.05)],hi=so[Math.floor(so.length*0.95)];if(!(hi>lo+1))return;
-ns.forEach((o,i)=>{const x=Math.max(0,Math.min(1,(db[i]-lo)/(hi-lo)));o.v=Math.round(30+95*x)})}
+ns.forEach((o,i)=>{const x=Math.max(0,Math.min(1,(db[i]-lo)/(hi-lo)));o.v=Math.round(45+80*x)})}
 
 /* ---------- polished playback ---------- */
 // A cleaned-up arrangement of the found notes. Note start times are never moved, so it stays in step with the recording.
@@ -761,7 +761,7 @@ for(const o of ns){const nx=nextStart(o.s);let target=null;
  else if(nx!=null&&nx-o.e>0&&nx-o.e<tp)target=nx-0.01;
  if(target!=null){if(o._ns!=null)target=Math.min(target,o._ns-0.01);target=Math.min(target,o.s+Math.max(o.e-o.s,0)+2*tp);if(target>o.e+0.02){o.e=target;joined++}}delete o._ns}
 // 8. even out the loudness: no harsh spikes, no near-silent notes
-const vs=ns.map(o=>o.v);for(let i=0;i<ns.length;i++){const loc=median(vs.slice(Math.max(0,i-6),i+7));ns[i].v=Math.max(25,Math.min(125,Math.round(0.85*vs[i]+0.15*loc)))}
+const vs=ns.map(o=>o.v);for(let i=0;i<ns.length;i++){const loc=median(vs.slice(Math.max(0,i-6),i+7));ns[i].v=Math.max(45,Math.min(125,Math.round(0.85*vs[i]+0.15*loc)))}
 if(PRE[k]&&PRE[k].tun)assignFrets(ns,PRE[k].tun);
 return{out:ns,info:{removed:n0-ns.length,added:0,joined}}}
 function polishDrums(src){
@@ -808,12 +808,12 @@ SP.buf[key]={b,info,delay,loops}}catch(e){}finally{delete SP.pend[key]}})()}
 function playSample(key,n,d,vel){const S=SP.buf[key];if(!S)return false;const I=S.info,t=ctx.currentTime;
 let j=0;for(let i=1;i<I.notes.length;i++)if(Math.abs(I.notes[i]-n)<Math.abs(I.notes[j]-n))j=i;
 const rate=2**((n-I.notes[j])/12),st=j*I.slot+S.delay+I.onsets[j],src=ctx.createBufferSource(),gn=ctx.createGain();
-src.buffer=S.b;src.playbackRate.value=rate;src.connect(gn).connect(master);const a=0.75*Math.pow(vel/127,2);gn.gain.setValueAtTime(a,t);
+src.buffer=S.b;src.playbackRate.value=rate;src.connect(gn).connect(master);const a=0.75*Math.pow(vel/127,1.6);gn.gain.setValueAtTime(a,t);
 const rel=I.loop?0.25:0.12;let stop=t+Math.max(d,0.08);
 if(I.loop){src.loop=true;const lp=S.loops[j];src.loopStart=lp?lp[0]:st+I.loop[0];src.loopEnd=lp?lp[1]:st+I.loop[1]}else stop=Math.min(stop,t+(I.slot-I.onsets[j]-0.1)/rate);
 src.start(t,st);gn.gain.setValueAtTime(a,stop);gn.gain.setTargetAtTime(0,stop,rel/3);src.stop(stop+rel*2);return true}
 function playDrumSample(name,vel){const S=SP.buf.drums;if(!S)return false;const I=S.info,j=I.names.indexOf(name==='tom'?'tom':name);if(j<0)return false;
-const t=ctx.currentTime,src=ctx.createBufferSource(),gn=ctx.createGain();src.buffer=S.b;src.connect(gn).connect(master);gn.gain.value=0.85*Math.pow(vel/127,2);
+const t=ctx.currentTime,src=ctx.createBufferSource(),gn=ctx.createGain();src.buffer=S.b;src.connect(gn).connect(master);gn.gain.value=0.85*Math.pow(vel/127,1.6);
 src.start(t,j*I.slot+S.delay+I.onsets[j],I.slot-I.onsets[j]-0.05);return true}
 function sndOptions(){const k=st.preset,sel=$('snd');if(!sel)return;let h='';
 if(k==='drums')h='<option value="auto">Drum kit</option><option value="synth">Simple synth</option>';
