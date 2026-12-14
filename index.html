@@ -1195,14 +1195,27 @@ finally{au.pause();allParts=false;mic.close();try{lock&&lock.release()}catch(e){
 
 // ---- zip files: read the list of songs, unpack each one only when its turn comes ----
 const TU_AUDIO=/\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|mp4|webm|aif|aiff)$/i;
-async function tuZip(blob,label){const buf=await blob.arrayBuffer(),u=new Uint8Array(buf),dv=new DataView(buf);let e=-1;
-for(let i=u.length-22;i>=Math.max(0,u.length-65557);i--)if(dv.getUint32(i,true)===0x06054b50){e=i;break}
-if(e<0)throw new Error(label+' isn\'t a zip file');const n=dv.getUint16(e+10,true),td=new TextDecoder();let p=dv.getUint32(e+16,true);const out=[];
-for(let k=0;k<n;k++){if(dv.getUint32(p,true)!==0x02014b50)break;
-const m=dv.getUint16(p+10,true),cs=dv.getUint32(p+20,true),fl=dv.getUint16(p+28,true),xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),lo=dv.getUint32(p+42,true),name=td.decode(u.subarray(p+46,p+46+fl));p+=46+fl+xl+cl;
-const base=name.split('/').pop();if(!base||base.startsWith('.')||name.includes('__MACOSX')||!TU_AUDIO.test(base)||(m!==0&&m!==8)||cs===0xFFFFFFFF)continue;
-out.push({name:base,load:async()=>{const ds=lo+30+dv.getUint16(lo+26,true)+dv.getUint16(lo+28,true),raw=u.subarray(ds,ds+cs);
-const data=m===0?raw:new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());return new File([data],base)}})}
+// Reads only the zip's table of contents, then unpacks one song at a time straight from the file,
+// so a zip of any size works without loading it all into the phone's memory.
+async function tuZip(blob,label){const sz=blob.size,rd=async(a,n)=>new DataView(await blob.slice(a,a+n).arrayBuffer()),bad=()=>new Error(label+' isn\'t a zip file, or it is damaged');
+const tl=Math.min(sz,65557),tail=await rd(sz-tl,tl);let e=-1;for(let i=tl-22;i>=0;i--)if(tail.getUint32(i,true)===0x06054b50){e=i;break}
+if(e<0)throw bad();let n=tail.getUint16(e+10,true),cdSize=tail.getUint32(e+12,true),cdOff=tail.getUint32(e+16,true);
+if((cdOff===0xFFFFFFFF||n===0xFFFF)&&e>=20&&tail.getUint32(e-20,true)===0x07064b50){       // zip64 (very large zips)
+const z=await rd(Number(tail.getBigUint64(e-12,true)),56);if(z.getUint32(0,true)!==0x06064b50)throw bad();
+n=Number(z.getBigUint64(32,true));cdSize=Number(z.getBigUint64(40,true));cdOff=Number(z.getBigUint64(48,true))}
+const cd=await rd(cdOff,cdSize),td=new TextDecoder(),out=[];let p=0;
+for(let k=0;k<n&&p+46<=cd.byteLength;k++){if(cd.getUint32(p,true)!==0x02014b50)break;
+const m=cd.getUint16(p+10,true),fl=cd.getUint16(p+28,true),xl=cd.getUint16(p+30,true),cl=cd.getUint16(p+32,true);
+let cs=cd.getUint32(p+20,true),us=cd.getUint32(p+24,true),lo=cd.getUint32(p+42,true);
+const name=td.decode(new Uint8Array(cd.buffer,cd.byteOffset+p+46,fl));
+if(cs===0xFFFFFFFF||us===0xFFFFFFFF||lo===0xFFFFFFFF){let q=p+46+fl;const qe=q+xl;          // zip64 sizes and offsets
+while(q+4<=qe){const id=cd.getUint16(q,true),len=cd.getUint16(q+2,true);if(id===1){let r=q+4;
+if(us===0xFFFFFFFF){us=Number(cd.getBigUint64(r,true));r+=8}if(cs===0xFFFFFFFF){cs=Number(cd.getBigUint64(r,true));r+=8}if(lo===0xFFFFFFFF){lo=Number(cd.getBigUint64(r,true))}break}q+=4+len}}
+p+=46+fl+xl+cl;const base=name.split('/').pop();
+if(!base||base.startsWith('.')||name.includes('__MACOSX')||!TU_AUDIO.test(base)||(m!==0&&m!==8))continue;
+out.push({name:base,load:async()=>{const h=await rd(lo,30);if(h.getUint32(0,true)!==0x04034b50)throw new Error(base+' couldn\'t be unpacked');
+const ds=lo+30+h.getUint16(26,true)+h.getUint16(28,true),part=blob.slice(ds,ds+cs);
+const data=m===0?part:await new Response(part.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();return new File([data],base)}})}
 return out.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}))}
 async function tuExpand(list){const out=[];for(const f of list){if(/\.zip$/i.test(f.name)||/zip/.test(f.type)){out.push(...await tuZip(f,f.name))}else if(TU_AUDIO.test(f.name)||/^(audio|video)\//.test(f.type))out.push(f)}return out}
 async function tuStart(list){if(!list.length){tuSay('No songs found. Use MP3, WAV, M4A, OGG or FLAC files, or a zip of them.');return}
@@ -1225,6 +1238,7 @@ $('tuGo').addEventListener('click',()=>{if(TU.run){TU.stop=true;tuSay('Stoppingâ
 $('tuFiles').addEventListener('change',async e=>{const f=[...e.target.files];e.target.value='';if(!f.length)return;try{tuStart(await tuExpand(f))}catch(er){tuSay(er.message+'.')}});
 $('tuLink').addEventListener('click',()=>{if(!TU.run)tuFromLink()});
 $('tuReset').addEventListener('click',async()=>{TS.put({});applyTuning(songKey);if(modelOut)for(const k of mParts)redecode(k);setEq();if(st.preset==='voice'){Object.assign(st,cfg.voice);arraysFor=null;if(await ensureArrays()){track();done()}}tuSay('Learned settings forgotten. Every song now starts from the factory settings.')});
+window.__tuZip=tuZip;
 
 if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 
