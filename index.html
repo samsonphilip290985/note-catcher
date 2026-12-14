@@ -710,14 +710,18 @@ if(info.loop){const W=Math.max(8,Math.round(32*sr/22050)),R=Math.round(0.02*sr);
 const cost=(ls,le)=>{let v=0;for(let i=-W;i<W;i++){const e=x[le+i]-x[ls+i];v+=e*e}return v};
 for(let i=0;i<info.notes.length;i++){const st=Math.round((i*info.slot+delay+info.onsets[i])*sr),ls=st+Math.round(info.loop[0]*sr),le0=st+Math.round(info.loop[1]*sr);
 let best=le0,bv=cost(ls,le0);if(le0+R+W<x.length)for(let c=le0-R;c<le0+R;c++){const v=cost(ls,c);if(v<bv){bv=v;best=c}}loops.push([ls/sr,best/sr])}}
-SP.buf[key]={b,info,delay,loops}}catch(e){}finally{delete SP.pend[key]}})()}
+// how long each sound takes to swell to half volume: skip most of it so slow sounds still land on the beat
+const leads=info.onsets.map((o,i)=>{const st=Math.round((i*info.slot+delay+o)*sr),n=Math.min(Math.round(0.6*sr),x.length-st),w=Math.max(1,Math.round(0.005*sr));
+if(n<=w)return 0;const env=new Float32Array(n);let acc=0;for(let k=0;k<n;k++){acc+=x[st+k]*x[st+k];if(k>=w)acc-=x[st+k-w]*x[st+k-w];env[k]=acc}
+let pk=0;for(let k=0;k<n;k++)if(env[k]>pk)pk=env[k];let h=0;while(h<n&&env[h]<0.5*pk)h++;return Math.max(0,h/sr-0.008)});
+SP.buf[key]={b,info,delay,loops,leads}}catch(e){}finally{delete SP.pend[key]}})()}
 function playSample(key,n,d,vel,when){const S=SP.buf[key];if(!S)return false;const I=S.info,t=Math.max(ctx.currentTime,when||0);
 let j=0;for(let i=1;i<I.notes.length;i++)if(Math.abs(I.notes[i]-n)<Math.abs(I.notes[j]-n))j=i;
-const rate=2**((n-I.notes[j])/12),st=j*I.slot+S.delay+I.onsets[j],src=ctx.createBufferSource(),gn=ctx.createGain();
-src.buffer=S.b;src.playbackRate.value=rate;src.connect(gn).connect(master);const a=0.6*(vel/127);gn.gain.setValueAtTime(a,t);
+const rate=2**((n-I.notes[j])/12),skip=(S.leads&&S.leads[j])||0,st=j*I.slot+S.delay+I.onsets[j],src=ctx.createBufferSource(),gn=ctx.createGain();
+src.buffer=S.b;src.playbackRate.value=rate;src.connect(gn).connect(master);const a=0.6*(vel/127);if(skip>0){gn.gain.setValueAtTime(0,t);gn.gain.linearRampToValueAtTime(a,t+0.008)}else gn.gain.setValueAtTime(a,t);
 const rel=I.loop?0.25:0.12;let stop=t+Math.max(d,0.08);
-if(I.loop){src.loop=true;const lp=S.loops[j];src.loopStart=lp?lp[0]:st+I.loop[0];src.loopEnd=lp?lp[1]:st+I.loop[1]}else stop=Math.min(stop,t+(I.slot-I.onsets[j]-0.1)/rate);
-src.start(t,st);gn.gain.setValueAtTime(a,stop);gn.gain.setTargetAtTime(0,stop,rel/3);src.stop(stop+rel*2);return true}
+if(I.loop){src.loop=true;const lp=S.loops[j];src.loopStart=lp?lp[0]:st+I.loop[0];src.loopEnd=lp?lp[1]:st+I.loop[1]}else stop=Math.min(stop,t+(I.slot-I.onsets[j]-skip-0.1)/rate);
+src.start(t,st+skip);gn.gain.setValueAtTime(a,stop);gn.gain.setTargetAtTime(0,stop,rel/3);src.stop(stop+rel*2);return true}
 function playDrumSample(name,vel,when){const S=SP.buf.drums;if(!S)return false;const I=S.info,j=I.names.indexOf(name==='tom'?'tom':name);if(j<0)return false;
 const t=Math.max(ctx.currentTime,when||0),src=ctx.createBufferSource(),gn=ctx.createGain();src.buffer=S.b;src.connect(gn).connect(master);gn.gain.value=0.7*(vel/127);
 src.start(t,j*I.slot+S.delay+I.onsets[j],I.slot-I.onsets[j]-0.05);return true}
