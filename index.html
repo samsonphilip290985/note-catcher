@@ -340,7 +340,7 @@ let vLine=-1,vCount=1;
 function showLines(){vBar();vRoute();vStale();const el=$('vlines');if(!el)return;const on=st.preset==='voice'&&vCount>1;el.hidden=!on;if(!on)return;
 el.innerHTML=`<button type="button" data-l="-1" aria-pressed="${vLine<0}">All voices</button>`+Array.from({length:vCount},(_,q)=>`<button type="button" data-l="${q}" aria-pressed="${vLine===q}">${vNames()[q]}</button>`).join('')}
 function finishPart(){const k=st.preset;if(PRE[k].tun)assignFrets(notes,PRE[k].tun);if(k==='voice'){vCount=(st.poly||1)>1?voiceLines(notes,Math.min(4,st.poly)):1;if(vCount<2)for(const o of notes)o.line=0;if(vLine>=vCount)vLine=-1}parts[k]=notes;rawParts[k]=raw;applyPolish()}
-async function run(x,x16){
+async function run(x,x16){lastX16=x16;
 const my=++job;dur=x.length/SR;const view=st.preset;
 for(const k in parts)delete parts[k];modelOut=null;mParts.clear();arraysFor=null;
 const M=x16?await runModel(x16,my):null;if(my!==job)return;
@@ -557,18 +557,19 @@ return res.filter(o=>!mn||o.e-o.s>=mn||o.v>=100).sort((a,b)=>a.s-b.s||a.n-b.n)}
 snapM={piano:false,guitar:false,bass:false,lead:false,drums:false},mParts=new Set();
 let modelOut=null,MW=null,engMode='',mInfo={};
 async function getModel(){
-if(MW)return MW;if(MW===false)return null;
+if(MW)return MW;if(MW===false)return null;MW=await loadWeights(MODEL_URL,MODEL_PARTS,MODEL_BYTES,MAN);return MW||null}
+async function loadWeights(MODEL_URL,MODEL_PARTS,MODEL_BYTES,MAN){
 try{const N=MODEL_PARTS,bins=[];let got=0;
 for(let k=1;k<=N;k++){const r=await fetch(MODEL_URL.replace('#',k));if(!r.ok)throw new Error('missing');let txt='';
 if(r.body&&r.body.getReader){const rd=r.body.getReader(),dec=new TextDecoder();for(;;){const{done:d,value}=await rd.read();if(d)break;txt+=dec.decode(value,{stream:true});got+=value.length;busy('Loading the trained note model… '+(got/1048576).toFixed(1)+' of '+(MODEL_BYTES/1048576).toFixed(1)+' MB',Math.min(1,got/MODEL_BYTES))}}
 else{txt=await r.text();got+=txt.length}
 bins.push(atob(JSON.parse(txt).w));await tick()}
 const L=bins.reduce((a,b)=>a+b.length,0),u=new Uint8Array(L);let o=0;for(const s of bins){for(let i=0;i<s.length;i++)u[o+i]=s.charCodeAt(i);o+=s.length}
-if(L<MAN.total*2)throw new Error('short');MW={w:u.buffer};return MW}catch(e){MW=false;return null}}
-function runModel(x16,my){return new Promise(async res=>{
-const m=await getModel();if(!m||my!==job)return res(null);
-const lab=p=>busy('Finding notes with the trained model… '+Math.round(p*100)+'%',p);lab(0);
-const onMain=async()=>{try{res(await ncEngine().analyse(x16,m.w,MAN,WASM,async(p,mode)=>{engMode=mode;lab(p);await tick();if(my!==job)throw 0}))}catch(e){res(null)}};
+if(L<MAN.total*2)throw new Error('short');return {w:u.buffer}}catch(e){return false}}
+function runModel(x16,my,m0,MAN0,txt){const MX=MAN0||MAN;return new Promise(async res=>{
+const m=m0||await getModel();if(!m||my!==job)return res(null);
+const lab=p=>busy((txt||'Finding notes with the trained model…')+' '+Math.round(p*100)+'%',p);lab(0);
+const onMain=async()=>{try{res(await ncEngine().analyse(x16,m.w,MX,WASM,async(p,mode)=>{engMode=mode;lab(p);await tick();if(my!==job)throw 0}))}catch(e){res(null)}};
 let wk=null,got=false;
 try{const src='const ncEngine='+ncEngine.toString()+';const E=ncEngine();self.onmessage=async e=>{const m=e.data;try{const r=await E.analyse(m.x,m.w,m.man,m.wasm,(p,mode)=>self.postMessage({p,mode}));self.postMessage({r},[r.onset.buffer,r.frame.buffer,r.drums.buffer])}catch(err){self.postMessage({err:String(err)})}}';
 wk=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})))}catch(e){wk=null}
@@ -576,7 +577,7 @@ if(!wk)return onMain();
 wk.onmessage=e=>{const d=e.data;got=true;if(my!==job){wk.terminate();return res(null)}
 if(d.p!=null){engMode=d.mode;lab(d.p);return}wk.terminate();if(d.r)res(d.r);else onMain()};
 wk.onerror=()=>{wk.terminate();if(!got)onMain();else res(null)};
-wk.postMessage({x:x16,w:m.w,man:MAN,wasm:WASM});
+wk.postMessage({x:x16,w:m.w,man:MX,wasm:WASM});
 })}
 const clampTh=v=>Math.min(0.95,Math.max(0.08,v));
 function busyness(k){const M=modelOut;if(busyCache[k]&&busyCache[k].M===M)return busyCache[k].b;const T=M.T,cnt=new Float32Array(T);
@@ -586,7 +587,7 @@ const W=Math.round(1.5*MFPS),rate=new Float32Array(T);let acc=0;for(let f=0;f<T+
 const act=[...rate].filter(x=>x>0).sort((a,b)=>a-b),lo=act[Math.floor(act.length*0.25)]||0,hi=act[Math.floor(act.length*0.85)]||1,b=new Float32Array(T);
 for(let f=0;f<T;f++)b[f]=hi>lo?Math.max(0,Math.min(1,(rate[f]-lo)/(hi-lo))):0.5;busyCache[k]={M,b};return b}
 function thAt(base,k){const S=sens[k],b=busyness(k),ad=FILT.add||0;return f=>clampTh(base-(S.s+(S.f-S.s)*b[f])-ad)}
-function decodeFam(k){const M=modelOut,T=M.T,fi=MFAM.indexOf(k),thf=thAt(MTH[k],k),out=[];
+function decodeFam(k){const M=modelOut,T=M.T,fi=MFAM.indexOf(k),thf=thAt(k==='guitar'&&g5For===M?0.4:MTH[k],k),out=[];
 for(let p=0;p<88;p++){const c=fi*88+p;let prev=null,pf=-9;
 for(let f=0;f<T;f++){const v=M.onset[f*352+c];if(v<=thf(f))continue;const a=f?M.onset[(f-1)*352+c]:v,b=f<T-1?M.onset[(f+1)*352+c]:v;if(v<a||v<b||f-pf<2)continue;
 const ft=(TUNE[k]||TUNE_DEF(k)).ft;let e=f+1;while(e<T&&M.frame[e*352+c]>ft)e++;
@@ -692,7 +693,7 @@ for(let i=0;i<ns.length;){let j=i;while(j<ns.length&&ns[j].s-ns[i].s<0.035)j++;c
 for(const o of grp){let best=null;for(let s=0;s<tun.length;s++){if(usedS.has(s))continue;const f=o.n-tun[s];if(f<0||f>MAXF)continue;const busy=lastOn[s]&&lastOn[s].e>t0+0.03?2.5:0;const c=(f===0?1.5:Math.abs(f-pos))+f*0.05+busy;if(!best||c<best.c)best={s,f,c}}
 if(best){o.str=best.s;o.fret=best.f;usedS.add(best.s);const p=lastOn[best.s];if(p&&p.e>o.s)p.e=Math.max(p.s+0.05,o.s);lastOn[best.s]=o}else o.str=undefined}
 const fr=grp.filter(o=>o.fret>0).map(o=>o.fret);if(fr.length)pos=0.6*pos+0.4*fr.reduce((a,b)=>a+b)/fr.length;i=j}}
-function setView(k){curView=k;st.preset=k;setEq();if(cfg[k])Object.assign(st,cfg[k]);notes=parts[k]||[];raw=rawParts[k]||[];applyPolish(true);
+function setView(k){if(k==='guitar')setTimeout(ensureGuitar5,0);curView=k;st.preset=k;setEq();if(cfg[k])Object.assign(st,cfg[k]);notes=parts[k]||[];raw=rawParts[k]||[];applyPolish(true);
 const dr=k==='drums',md=mParts.has(k);document.querySelectorAll('.pitched').forEach(el=>el.hidden=dr||md);document.querySelector('.mdl').hidden=!md;$('drumNote').hidden=!dr||md;syncModel();sndOptions();$('split').closest('label').hidden=PRE[k].view!=='keys';
 lastT=au.currentTime||0;syncCtl();stats();showLines()}
 /* ---------- UI state ---------- */
@@ -912,6 +913,17 @@ sel.innerHTML=h;sel.value=kindSel[k]||'auto';
 $('sndTxt').textContent=k!=='drums'&&kindAuto[k]!=null&&!kindSel[k]?'Picked by the trained model from the sound of the recording. Choose another if it sounds wrong.':'';
 spLoad(kindFor(k))}
 $('snd').addEventListener('change',e=>{kindSel[st.preset]=e.target.value;sndOptions();setEq()});
+// Round 5 (guitar training) is used for guitar only: the first time the guitar is shown, it runs on the song and its guitar notes replace round 4's.
+const MAN5={"offsets":[0,232,464,896,944,21680,21728,63200,63296,2164544,2164928,2607296,2607680,3050048,3050432,3492800,3493184,3935552,3935936,4378304,4378688,4821056,4821440,4959680,4960040,5219112,5219464,5228680],"dilations":[1,2,4,8,1,2],"total":5228704,"kinds":21,"kinds_pad":24},MODEL5_URL='nc_model_weights_v5_#.json',MODEL5_PARTS=4,MODEL5_BYTES=13943376;
+let MW5=null,g5For=null,g5Busy=false,lastX16=null;
+async function ensureGuitar5(){const M=modelOut;if(!M||g5For===M||g5Busy||!lastX16||MW5===false)return;g5Busy=true;const my=job;
+try{if(!MW5){busy('Loading the guitar model…',0);MW5=await loadWeights(MODEL5_URL,MODEL5_PARTS,MODEL5_BYTES,MAN5);if(!MW5){MW5=false;return}}if(my!==job)return;
+const r=await runModel(lastX16,my,MW5,MAN5,'Sharpening the guitar with the guitar model…');if(!r||my!==job||modelOut!==M||r.T!==M.T)return;
+for(let f=0;f<M.T;f++){const o=f*352+88;for(let p=0;p<88;p++){M.onset[o+p]=r.onset[o+p];M.frame[o+p]=r.frame[o+p]}}
+g5For=M;delete busyCache.guitar;
+if(r.kinds&&r.nk===KINDS.length){const nk=r.nk,sc=new Float64Array(nk);let tot=0;for(let t=0;t<r.T;t++){let w=0;const o=t*352+88;for(let p=0;p<88;p++)if(r.frame[o+p]>w)w=r.frame[o+p];if(w<0.3)continue;tot+=w;for(let q=0;q<nk;q++)sc[q]+=w*r.kinds[t*nk+q]}
+if(tot>=5){let b=-1;for(let q=0;q<nk;q++)if(KINDS[q][1]==='guitar'&&(b<0||sc[q]>sc[b]))b=q;kindAuto.guitar=b}}
+redecode('guitar');if(st.preset==='guitar'){sndOptions();setEq()}}finally{g5Busy=false;done()}}
 function pickKinds(M){for(const k in kindAuto)delete kindAuto[k];if(!M||!M.kinds||M.nk!==KINDS.length)return;
 const T=M.T,nk=M.nk;MFAM.forEach((k,fi)=>{const sc=new Float64Array(nk);let tot=0;
 for(let t=0;t<T;t++){let w=0;const o=t*352+fi*88;for(let p=0;p<88;p++)if(M.frame[o+p]>w)w=M.frame[o+p];if(w<0.3)continue;tot+=w;for(let q=0;q<nk;q++)sc[q]+=w*M.kinds[t*nk+q]}
