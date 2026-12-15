@@ -242,7 +242,7 @@ const SR=22050,N=4096,HOP=512,MAXB=1100,FPS=SR/HOP;
 const NAMES=['C','C♯','D','E♭','E','F','F♯','G','A♭','A','B♭','B'];
 const nm=n=>NAMES[n%12]+(Math.floor(n/12)-1);
 const BLK=[0,1,0,1,0,0,1,0,1,0,1,0];
-const PRE={piano:{label:'Piano',lo:21,hi:108,poly:6,prog:0,view:'keys'},guitar:{label:'Guitar',lo:40,hi:88,poly:6,prog:25,view:'strings',tun:[40,45,50,55,59,64],sn:['E','A','D','G','B','e']},bass:{label:'Bass',lo:28,hi:55,poly:1,prog:33,view:'strings',tun:[28,33,38,43],sn:['E','A','D','G']},voice:{label:'Voice / melody',lo:48,hi:84,poly:3,prog:53,view:'keys'},lead:{label:'Strings, wind & synth',lo:55,hi:96,poly:1,prog:40,view:'keys'},drums:{label:'Drums',view:'drums',prog:0}};
+const PRE={piano:{label:'Piano',lo:21,hi:108,poly:6,prog:0,view:'keys'},guitar:{label:'Guitar',lo:40,hi:88,poly:6,prog:25,view:'strings',tun:[40,45,50,55,59,64],sn:['E','A','D','G','B','e']},bass:{label:'Bass',lo:28,hi:55,poly:1,prog:33,view:'strings',tun:[28,33,38,43],sn:['E','A','D','G']},voice:{label:'Voice / melody',lo:36,hi:84,poly:4,prog:53,view:'keys'},lead:{label:'Strings, wind & synth',lo:55,hi:96,poly:1,prog:40,view:'keys'},drums:{label:'Drums',view:'drums',prog:0}};
 const PITCHED=['piano','guitar','bass','voice','lead'];
 const cfg={};for(const k of PITCHED)cfg[k]={lo:PRE[k].lo,hi:PRE[k].hi,poly:PRE[k].poly,thr:0.22,minMs:80};
 const parts={},rawParts={};let arraysFor=null;
@@ -325,8 +325,19 @@ p2=p1;p1=s0;c2=c1;c1=v}
 if(on>=0)close(on,last)}
 out.sort((a,b)=>a.s-b.s||a.n-b.n);raw=out;notes=cleanup(out);finishPart();
 }
-function dropGhosts(ns){const out=[];for(const o of ns){let ghost=false;for(const q of ns){if(q===o)continue;const d=o.n-q.n;if(d!==12&&d!==19&&d!==24)continue;
- const ov=Math.min(o.e,q.e)-Math.max(o.s,q.s);if(ov>=0.5*(o.e-o.s)&&Math.abs(o.s-q.s)<0.12&&o.v<=q.v+12){ghost=true;break}}if(!ghost)out.push(o)}return out}
+// overtones of a lower voice heard as extra singers: a note sitting on the h-th overtone of a lower note is only kept if that overtone
+// is clearly louder than its neighbours on the lower voice's overtone curve (an overtone curve is smooth; a real extra voice adds energy)
+function dropGhosts(ns){if(!ns.length)return ns;const bw=SR/N;
+ const amp=(f,fa,fb)=>{const b=Math.round(f/bw);if(b<2||b>=MAXB-1||!spec)return 0;let a=0;for(let fr=fa;fr<fb;fr++){const p=fr*MAXB+b;a+=Math.max(spec[p-1],spec[p],spec[p+1])}return a/Math.max(1,fb-fa)};
+ const out=[];for(const o of ns){let ghost=false;const fo=440*2**((o.n-69)/12);
+  for(const q of ns){if(q===o||q.n>=o.n)continue;const ov=Math.min(o.e,q.e)-Math.max(o.s,q.s);if(ov<0.5*(o.e-o.s))continue;
+   const fq=440*2**((q.n-69)/12),h=Math.round(fo/fq);if(h<2||h>8||Math.abs(1200*Math.log2(fo/(h*fq)))>40)continue;
+   if((h===2||h===3||h===4)&&o.v<=q.v+12){ghost=true;break}
+   if(!spec)continue
+   const fa=Math.max(0,Math.floor(Math.max(o.s,q.s)*FPS)),fb=Math.min(frames,Math.max(fa+1,Math.floor(Math.min(o.e,q.e)*FPS)));
+   const ah=amp(h*fq,fa,fb),lo=amp((h-1)*fq,fa,fb),hi=amp((h+1)*fq,fa,fb),smooth=Math.sqrt(Math.max(lo,1e-9)*Math.max(hi,1e-9));
+   if(ah<1.8*smooth||(h===2&&ah<1.2*amp(fq,fa,fb))){ghost=true;break}}
+  if(!ghost)out.push(o)}return out}
 function voiceLines(ns,maxL){
 // singers in harmony rarely cross: at each moment the highest note is the top line, the next one down the second line, and so on
 if(!ns.length)return 1;const mid=o=>(o.s+o.e)/2,conc=o=>{const t=mid(o);return ns.filter(q=>q.s<=t&&q.e>t)};
