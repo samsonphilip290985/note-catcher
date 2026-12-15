@@ -878,8 +878,12 @@ let j=0;for(let i=1;i<I.notes.length;i++)if(Math.abs(I.notes[i]-n)<Math.abs(I.no
 const rate=2**((n-I.notes[j])/12),st=j*I.slot+S.delay+I.onsets[j],src=ctx.createBufferSource(),gn=ctx.createGain();
 src.buffer=S.b;src.playbackRate.value=rate;src.connect(gn).connect(master);const TT=TUNE[kk||st.preset]||TUNE_DEF(''),a=0.75*Math.pow(vel/127,TT.vx);gn.gain.setValueAtTime(a,t);
 const rel=I.loop?0.25:TT.rel;let stop=t+Math.max(d,0.08);
-if(I.loop){src.loop=true;const lp=S.loops[j];src.loopStart=lp?lp[0]:st+I.loop[0];src.loopEnd=lp?lp[1]:st+I.loop[1]}else stop=Math.min(stop,t+(I.slot-I.onsets[j]-0.1)/rate);
+if(I.loop){src.loop=true;const lp=S.loops[j];src.loopStart=lp?lp[0]:st+I.loop[0];src.loopEnd=lp?lp[1]:st+I.loop[1];
 src.start(t,st);gn.gain.setValueAtTime(a,stop);gn.gain.setTargetAtTime(0,stop,rel/3);src.stop(stop+rel*2);return true}
+// every note's sample sits right before the next one in the same file: the fade must be over before this sample ends,
+// or the start of the neighbouring sample (a different note) is heard
+const end=t+(I.slot-I.onsets[j]-0.04)/rate,fade=Math.min(rel*1.5,Math.max(0.03,(end-t)*0.25));stop=Math.min(stop,end-fade);
+src.start(t,st);gn.gain.setValueAtTime(a,stop);gn.gain.linearRampToValueAtTime(0,stop+fade);src.stop(Math.min(end,stop+fade+0.005));return true}
 function playDrumSample(name,vel){const S=SP.buf.drums;if(!S)return false;const I=S.info,j=I.names.indexOf(name==='tom'?'tom':name);if(j<0)return false;
 const t=ctx.currentTime+TAT,src=ctx.createBufferSource(),gn=ctx.createGain();src.buffer=S.b;src.connect(gn).connect(master);gn.gain.value=0.85*Math.pow(vel/127,1.6);
 src.start(t,j*I.slot+S.delay+I.onsets[j],I.slot-I.onsets[j]-0.05);return true}
@@ -929,7 +933,7 @@ for(const k in busyCache)delete busyCache[k];for(const k of mParts)redecode(k);i
 function ncNotes(t0,L){return Object.fromEntries(Object.entries(parts).map(([k,ns])=>[k,(ns||[]).filter(n=>n.s>=t0&&n.s<t0+L).map(n=>[+n.s.toFixed(3),+n.e.toFixed(3),n.n||DORD.indexOf(n.d),n.v])]))}
 function voiceDup(t0,L){const v=(parts.voice||[]).filter(o=>o.s>=t0&&o.s<t0+L);if(!v.length)return 1;const o=[];for(const k of mParts)if(k!=='drums')for(const n of parts[k]||[])if(n.s>=t0-0.1&&n.s<t0+L+0.1)o.push(n);
 let d=0;for(const n of v)if(o.some(m=>Math.abs(m.s-n.s)<0.06&&(m.n-n.n)%12===0))d++;return d/v.length}
-window.nc={render:ncRenderParts,state:ncState,set:ncSet,notes:ncNotes,ready:()=>$('ov').hidden&&!!modelOut};
+window.nc={_parts:()=>parts,render:ncRenderParts,state:ncState,set:ncSet,notes:ncNotes,ready:()=>$('ov').hidden&&!!modelOut};
 function env(g,t,a,att,dec,sus,rel){g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(a,t+att);g.gain.setTargetAtTime(a*sus,t+att,dec);g.gain.setTargetAtTime(0.0001,rel,0.08)}
 function osc(type,f,t,stop,dest,gain=1){const o=ctx.createOscillator(),g=ctx.createGain();o.type=type;o.frequency.value=f;g.gain.value=gain;o.connect(g).connect(dest);o.start(t);o.stop(stop);return o}
 let nbuf=null;function noise(t,dur,dest,type,freq,q){if(!nbuf){nbuf=ctx.createBuffer(1,ctx.sampleRate,ctx.sampleRate);const d=nbuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
