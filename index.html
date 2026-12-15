@@ -399,8 +399,9 @@ function singerTrack(ns,nL){if(nL<2||ns.length<8)return;for(const o of ns)o._vp=
  // number the singers from the highest usual pitch down
  const av=[...Array(nL).keys()].map(j=>{const L=ns.filter(o=>o.line===j);return{j,p:L.length?L.reduce((a,o)=>a+o.n,0)/L.length:0}}).sort((a,b)=>b.p-a.p),map={};av.forEach((x,i)=>map[x.j]=i);
  for(const o of ns){o.line=map[o.line];delete o._vp}}
+var curView;
 let vLine=-1,vCount=1;
-function showLines(){vBar();vRoute();vStale();const el=$('vlines');if(!el)return;const on=st.preset==='voice'&&vCount>1;el.hidden=!on;if(!on)return;
+function showLines(){vBar();vRoute();vStale();const el=$('vlines');if(!el)return;const on=st.preset==='voice'&&(curView||st.preset)==='voice'&&vCount>1;el.hidden=!on;if(!on)return;
 el.innerHTML=`<button type="button" data-l="-1" aria-pressed="${vLine<0}">All singers</button>`+Array.from({length:vCount},(_,q)=>`<button type="button" data-l="${q}" aria-pressed="${vLine===q}">${vNames()[q]}</button>`).join('')}
 function finishPart(){const k=st.preset;if(PRE[k].tun)assignFrets(notes,PRE[k].tun);if(k==='voice'){if((st.poly||1)>1)notes=dropGhosts(notes);vCount=(st.poly||1)>1?voiceLines(notes,Math.min(4,st.poly)):1;if(vCount>1)singerTrack(notes,vCount);if(vCount<2)for(const o of notes)o.line=0;if(vLine>=vCount)vLine=-1}parts[k]=notes;rawParts[k]=raw;applyPolish()}
 async function run(x,x16){lastX16=x16;
@@ -1345,7 +1346,7 @@ if(key!=null&&!(VS.tr&&VS.tr[key])){if(!VS.busy)vSeparate().then(ok=>{if(ok)vRou
 const blob=key==null?origBlob:VS.tr[key];if(!blob)return;
 const t=au.currentTime||0,was=!au.paused,rate=+$('speed').value||1;if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(blob);au.src=url;VS.cur=key;
 au.addEventListener('loadedmetadata',()=>{try{au.currentTime=Math.min(t,au.duration||t)}catch(e){}au.playbackRate=rate;au.preservesPitch=true;au.webkitPreservesPitch=true;lastT=t;if(was)au.play().catch(()=>{})},{once:true});setOrg();vBar()}
-function vBar(){const el=$('vsnd');if(!el)return;const k=st.preset,on=(parts[k]||[]).length>0&&!!origAB;el.hidden=!on;if(!on)return;
+function vBar(){const el=$('vsnd');if(!el)return;const k=st.preset,on=k===(curView||k)&&(parts[k]||[]).length>0&&!!origAB;el.hidden=!on;if(!on)return;
 const nm=k==='voice'?'voice':k==='lead'?'strings, wind & synth':PRE[k].label.toLowerCase();
 el.querySelectorAll('[data-m]').forEach(b=>{b.setAttribute('aria-pressed',(b.dataset.m==='1')===VS.on);if(b.dataset.m==='1')b.textContent='Hear: original '+nm});
 const key=sepKeyNow(),who=k==='voice'?(vCount<2?'the lead singer':vLine<0?'all the singers':vNames()[vLine].toLowerCase()):'the '+nm;
