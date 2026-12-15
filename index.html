@@ -348,10 +348,50 @@ const map={};for(let q=0;q<nL;q++){const av=cnt[q]?sum[q]/cnt[q]:0;map[q]=keep.i
 for(const o of ns)o.line=map[o.line];return keep.length}
 const VS={on:false,sig:'',sr:32000,tr:null,cur:null,tm:0,busy:false};
 let origAB=null,origBlob=null;
+// Follow each singer, not each position: singers can cross and swap parts. Each note gets a voice print (the shape of its
+// overtones in the recording, leaving out overtones another singer shares), and notes are handed out in time order to the
+// singer whose voice print and recent melody fit best. Notes sung at the same moment always go to different singers.
+const SB=[200,320,500,750,1100,1600,2300,3200,4500,5800];
+function voicePrint(o,ns){if(!spec||!frames)return null;const bw=SR/N,f0=440*2**((o.n-69)/12),fa=Math.max(0,Math.floor((o.s+0.03)*FPS)),fb=Math.min(frames,Math.max(fa+1,Math.floor(Math.min(o.e,o.s+0.35)*FPS)));
+ const others=ns.filter(q=>q!==o&&q.s<o.e&&q.e>o.s).map(q=>440*2**((q.n-69)/12)),band=new Float64Array(SB.length-1),cnt=new Float64Array(SB.length-1);
+ for(let h=1;h<=40;h++){const fh=h*f0;if(fh>=SB[SB.length-1])break;if(fh<SB[0])continue;let shared=false;for(const g of others){const r=fh/g;if(Math.abs(r-Math.round(r))<0.03*Math.max(1,Math.round(r))&&Math.round(r)>=1){shared=true;break}}if(shared)continue;
+  const b=Math.round(fh/bw);if(b<2||b>=MAXB-1)break;let a=0;for(let f=fa;f<fb;f++){const p=f*MAXB+b;a+=Math.max(spec[p-1],spec[p],spec[p+1])}a/=Math.max(1,fb-fa);
+  let k=0;while(k<SB.length-2&&fh>=SB[k+1])k++;band[k]+=Math.log(a+1e-9);cnt[k]++}
+ const v=[];let m=0,c=0;for(let k=0;k<band.length;k++){if(cnt[k]){v[k]=band[k]/cnt[k];m+=v[k];c++}else v[k]=NaN}if(c<3)return null;m/=c;return v.map(x=>x-m)}
+function singerTrack(ns,nL){if(nL<2||ns.length<8)return;for(const o of ns)o._vp=voicePrint(o,ns);
+ const vd=(a,b)=>{if(!a||!b)return null;let s=0,c=0;for(let k=0;k<a.length;k++)if(isFinite(a[k])&&isFinite(b[k])){s+=(a[k]-b[k])**2;c++}return c>=3?s/c:null};
+ const ord=ns.slice().sort((a,b)=>a.s-b.s);
+ // start from groups of similar voice prints (k-means, spread-out starting points)
+ {const P=ns.filter(o=>o._vp),D=SB.length-1;if(P.length>=nL*4){const mu=new Array(D).fill(0),mc=new Array(D).fill(0);for(const o of P)o._vp.forEach((x,k)=>{if(isFinite(x)){mu[k]+=x;mc[k]++}});for(let k=0;k<D;k++)mu[k]=mc[k]?mu[k]/mc[k]:0;
+  const X=P.map(o=>o._vp.map((x,k)=>isFinite(x)?x:mu[k])),dd=(a,b)=>a.reduce((s,x,k)=>s+(x-b[k])**2,0);
+  let C=[X[0]];while(C.length<nL){let bi=0,bv=-1;X.forEach((x,i)=>{const v=Math.min(...C.map(c=>dd(x,c)));if(v>bv){bv=v;bi=i}});C.push(X[bi])}
+  let lab=new Array(X.length).fill(0);for(let it=0;it<20;it++){lab=X.map(x=>{let b=0,bv=1e18;C.forEach((c,j)=>{const v=dd(x,c);if(v<bv){bv=v;b=j}});return b});
+   C=C.map((c,j)=>{const m=X.filter((_,i)=>lab[i]===j);return m.length?c.map((_,k)=>m.reduce((s,x)=>s+x[k],0)/m.length):c})}
+  P.forEach((o,i)=>o.line=lab[i]);
+  for(const o of ns)if(!o._vp){let b=0,bv=1e9;for(const q of P){const d=Math.abs(q.s-o.s)+Math.abs(q.n-o.n)*0.05;if(d<bv){bv=d;b=q.line}}o.line=b}}}
+ for(let it=0;it<4;it++){
+  // each singer's voice print and usual pitch, from the current split
+  const cen=[],pav=[];for(let j=0;j<nL;j++){const L=ns.filter(o=>o.line===j);const acc=new Array(SB.length-1).fill(0),cc=new Array(SB.length-1).fill(0);let ps=0;
+   for(const o of L){ps+=o.n;if(o._vp)o._vp.forEach((x,k)=>{if(isFinite(x)){acc[k]+=x;cc[k]++}})}cen.push(acc.map((x,k)=>cc[k]?x/cc[k]:NaN));pav.push(L.length?ps/L.length:60)}
+  const own=ns.map(o=>vd(o._vp,cen[o.line])).filter(x=>x!=null).sort((a,b)=>a-b),scale=(own[own.length>>1]||1)+1e-6;
+  const last=new Array(nL).fill(null),lastT=new Array(nL).fill(-9),busy=new Array(nL).fill(-9);let changed=0;
+  for(let i=0;i<ord.length;){let j=i;while(j<ord.length&&ord[j].s-ord[i].s<0.06)j++;const G=ord.slice(i,j);i=j;
+   const free=[];for(let q=0;q<nL;q++)if(busy[q]<=G[0].s+0.05)free.push(q);const S=free.length>=G.length?free:[...Array(nL).keys()];
+   const cost=(o,q)=>{const d=vd(o._vp,cen[q]);let c=d==null?1:d/scale;const gap=o.s-lastT[q];
+    if(last[q]!=null)c+=Math.min(Math.abs(o.n-last[q]),12)/7*Math.exp(-Math.max(0,gap)/3);else c+=Math.min(Math.abs(o.n-pav[q]),12)/10;return c};
+   // best way to hand this group's notes to different singers (try every order; groups are small)
+   let best=null,bc=1e18;const perm=(k,used,acc,sc)=>{if(sc>=bc)return;if(k===G.length){bc=sc;best=acc.slice();return}
+    for(const q of S){if(used.has(q)&&used.size<S.length)continue;used.add(q);acc.push(q);perm(k+1,used,acc,sc+cost(G[k],q));acc.pop();if(!acc.includes(q))used.delete(q)}};
+   if(G.length<=5)perm(0,new Set(),[],0);else best=G.map(o=>{let bq=S[0],bv=1e18;for(const q of S){const v=cost(o,q);if(v<bv){bv=v;bq=q}}return bq});
+   G.forEach((o,k)=>{const q=best[k];if(o.line!==q)changed++;o.line=q;last[q]=o.n;lastT[q]=o.e;busy[q]=Math.max(busy[q],o.e)})}
+  if(!changed)break}
+ // number the singers from the highest usual pitch down
+ const av=[...Array(nL).keys()].map(j=>{const L=ns.filter(o=>o.line===j);return{j,p:L.length?L.reduce((a,o)=>a+o.n,0)/L.length:0}}).sort((a,b)=>b.p-a.p),map={};av.forEach((x,i)=>map[x.j]=i);
+ for(const o of ns){o.line=map[o.line];delete o._vp}}
 let vLine=-1,vCount=1;
 function showLines(){vBar();vRoute();vStale();const el=$('vlines');if(!el)return;const on=st.preset==='voice'&&vCount>1;el.hidden=!on;if(!on)return;
-el.innerHTML=`<button type="button" data-l="-1" aria-pressed="${vLine<0}">All voices</button>`+Array.from({length:vCount},(_,q)=>`<button type="button" data-l="${q}" aria-pressed="${vLine===q}">${vNames()[q]}</button>`).join('')}
-function finishPart(){const k=st.preset;if(PRE[k].tun)assignFrets(notes,PRE[k].tun);if(k==='voice'){if((st.poly||1)>1)notes=dropGhosts(notes);vCount=(st.poly||1)>1?voiceLines(notes,Math.min(4,st.poly)):1;if(vCount<2)for(const o of notes)o.line=0;if(vLine>=vCount)vLine=-1}parts[k]=notes;rawParts[k]=raw;applyPolish()}
+el.innerHTML=`<button type="button" data-l="-1" aria-pressed="${vLine<0}">All singers</button>`+Array.from({length:vCount},(_,q)=>`<button type="button" data-l="${q}" aria-pressed="${vLine===q}">${vNames()[q]}</button>`).join('')}
+function finishPart(){const k=st.preset;if(PRE[k].tun)assignFrets(notes,PRE[k].tun);if(k==='voice'){if((st.poly||1)>1)notes=dropGhosts(notes);vCount=(st.poly||1)>1?voiceLines(notes,Math.min(4,st.poly)):1;if(vCount>1)singerTrack(notes,vCount);if(vCount<2)for(const o of notes)o.line=0;if(vLine>=vCount)vLine=-1}parts[k]=notes;rawParts[k]=raw;applyPolish()}
 async function run(x,x16){lastX16=x16;
 const my=++job;dur=x.length/SR;const view=st.preset;
 for(const k in parts)delete parts[k];modelOut=null;mParts.clear();arraysFor=null;
@@ -1213,14 +1253,12 @@ addEventListener('resize',()=>{if(SH.on){clearTimeout(SH.tm);SH.tm=setTimeout(sh
    so all the tracks together add back up to the song. */
 function vLead(){const ns=parts.voice||[],w=new Array(Math.max(1,vCount)).fill(0);for(const o of ns)w[Math.min(w.length-1,o.line||0)]+=(o.e-o.s)*(o.v||64)**2;let b=0;for(let q=1;q<w.length;q++)if(w[q]>w[b])b=q;return b}
 function vNames(){const n=Math.max(1,vCount),ns=parts.voice||[],L=vLead(),avg=new Array(n).fill(0),c=new Array(n).fill(0);for(const o of ns){const q=Math.min(n-1,o.line||0);avg[q]+=o.n;c[q]++}
-// named by where each line sits against the lead, counting outwards: Harmony above, 2nd harmony above, Harmony below...
-const pos=q=>c[q]?avg[q]/c[q]:0,ord=['','','2nd ','3rd ','4th '],up=[],dn=[];for(let q=0;q<n;q++){if(q===L)continue;(pos(q)>=pos(L)?up:dn).push(q)}
-up.sort((a,b)=>pos(a)-pos(b));dn.sort((a,b)=>pos(b)-pos(a));const out=[];out[L]='Lead voice';
-up.forEach((q,i)=>{out[q]=(i?ord[i+1]+'harmony':'Harmony')+' above'});dn.forEach((q,i)=>{out[q]=(i?ord[i+1]+'harmony':'Harmony')+' below'});return out}
+// one track per singer: the lead, then the others numbered from the highest usual voice down
+const out=[];let h=1;for(let q=0;q<n;q++){if(q===L){out[q]='Lead singer';continue}h++;out[q]='Singer '+h}return out}
 const SEP_K=['piano','guitar','bass','lead'],SEP_B={piano:4e-4,guitar:1e-4,bass:2e-4,lead:0},SEP_REL={piano:.12,guitar:.12,bass:.1,lead:.08};
 function sepSig(){let h=vCount,c=0;for(const k of SEP_K.concat('voice','drums'))for(const o of parts[k]||[]){c++;h=(h*31+Math.round(o.s*100)*7+(o.n||0)*13+(o.line||0)*5+Math.round((o.e||o.s)*100)+(o.d?o.d.charCodeAt(0):0))%1000000007}return c+':'+h}
 function sepKeyNow(){const k=st.preset;return k==='voice'?(vCount<2||vLine<0?'vall':'v'+vLine):k}
-function sepLabel(key){if(key==='rest')return'Everything else';if(key==='vall')return vCount>1?'All voices':'Lead voice';if(/^v\d+$/.test(key))return vNames()[+key.slice(1)];return PRE[key].label}
+function sepLabel(key){if(key==='rest')return'Everything else';if(key==='vall')return vCount>1?'All singers':'Lead singer';if(/^v\d+$/.test(key))return vNames()[+key.slice(1)];return PRE[key].label}
 function sepAllKeys(){const ks=SEP_K.filter(k=>(parts[k]||[]).length);if((parts.drums||[]).length)ks.push('drums');if((parts.voice||[]).length){if(vCount>1)for(let q=0;q<vCount;q++)ks.push('v'+q);ks.push('vall')}ks.push('rest');return ks}
 const VN=2048,VH=512,VNB=VN/2+1,vWin=new Float64Array(VN).map((_,i)=>Math.sqrt(0.5-0.5*Math.cos(2*Math.PI*i/VN)));
 const vRev=new Uint32Array(VN).map((_,i)=>{let r=0;for(let b=1,j=i;b<VN;b<<=1,j>>=1)r=(r<<1)|(j&1);return r}),vCos=new Float64Array(VN/2).map((_,k)=>Math.cos(2*Math.PI*k/VN)),vSin=new Float64Array(VN/2).map((_,k)=>Math.sin(2*Math.PI*k/VN));
@@ -1299,7 +1337,7 @@ au.addEventListener('loadedmetadata',()=>{try{au.currentTime=Math.min(t,au.durat
 function vBar(){const el=$('vsnd');if(!el)return;const k=st.preset,on=(parts[k]||[]).length>0&&!!origAB;el.hidden=!on;if(!on)return;
 const nm=k==='voice'?'voice':k==='lead'?'strings, wind & synth':PRE[k].label.toLowerCase();
 el.querySelectorAll('[data-m]').forEach(b=>{b.setAttribute('aria-pressed',(b.dataset.m==='1')===VS.on);if(b.dataset.m==='1')b.textContent='Hear: original '+nm});
-const key=sepKeyNow(),who=k==='voice'?(vCount<2?'the lead voice':vLine<0?'all the voices':vNames()[vLine].toLowerCase()):'the '+nm;
+const key=sepKeyNow(),who=k==='voice'?(vCount<2?'the lead singer':vLine<0?'all the singers':vNames()[vLine].toLowerCase()):'the '+nm;
 $('vsTxt').textContent=VS.on?'Playing '+who+' from the original recording, on its own.':''}
 function vStale(){if(!VS.on||!VS.tr||sepSig()===VS.sig)return;clearTimeout(VS.tm);VS.tm=setTimeout(async()=>{if(await vSeparate())vRoute(true)},800)}
 function vReset(){VS.on=false;VS.tr=null;VS.sig='';VS.cur=null}
@@ -1316,7 +1354,7 @@ const z=await blobZip(fs);done();let data=z;try{if(dl)data=new Uint8Array(await 
 
 $('vsnd').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='vDl'){vDownload();return}
 const on=b.dataset.m==='1';ensureCtx();if(on&&!await vSeparate()){vBar();return}VS.on=on;vRoute(true);vBar()});
-window.__vs={get VS(){return VS},polish(k){delete polCache[k];return polishedFor(k)},setPart(k,ns){parts[k]=ns},info2:k=>polInfo[k],tempo:()=>shTempo(),vNames,vSeparate,sepEnsure,sepAllKeys,info:()=>({n:(parts.voice||[]).length,lines:vCount,names:vNames(),bar:!$('vsnd').hidden,cur:VS.cur,muted:au.muted,txt:$('vsTxt').textContent}),setVoice(ns,c){parts.voice=ns;vCount=c;if(st.preset==='voice'){notes=ns;applyPolish()}}};
+window.__vs={get VS(){return VS},vprints(){const ns=parts.voice||[];return ns.map(o=>({n:o.n,s:o.s,e:o.e,line:o.line,vp:voicePrint(o,ns)}))},polish(k){delete polCache[k];return polishedFor(k)},setPart(k,ns){parts[k]=ns},info2:k=>polInfo[k],tempo:()=>shTempo(),vNames,vSeparate,sepEnsure,sepAllKeys,info:()=>({n:(parts.voice||[]).length,lines:vCount,names:vNames(),bar:!$('vsnd').hidden,cur:VS.cur,muted:au.muted,txt:$('vsTxt').textContent}),setVoice(ns,c){parts.voice=ns;vCount=c;if(st.preset==='voice'){notes=ns;applyPolish()}}};
 function voiceDup(t0,L){const v=(parts.voice||[]).filter(o=>o.s>=t0&&o.s<t0+L);if(!v.length)return 1;const o=[];for(const k of mParts)if(k!=='drums')for(const n of parts[k]||[])if(n.s>=t0-0.1&&n.s<t0+L+0.1)o.push(n);
 let d=0;for(const n of v)if(o.some(m=>Math.abs(m.s-n.s)<0.06&&(m.n-n.n)%12===0))d++;return d/v.length}
 window.nc={_parts:()=>parts,render:ncRenderParts,state:ncState,set:ncSet,notes:ncNotes,ready:()=>$('ov').hidden&&!!modelOut};
