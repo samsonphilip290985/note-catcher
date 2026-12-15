@@ -60,6 +60,7 @@ input[type=range]{accent-color:var(--acc);height:44px}
 </header>
 <nav class="views" id="chips" aria-label="Instrument to show"></nav>
 <nav class="views" id="vlines" aria-label="Vocal harmony line" hidden></nav>
+<nav class="views" id="vsnd" aria-label="What to hear for the voice" hidden><button type="button" data-m="0" aria-pressed="true">Hear: found notes</button><button type="button" data-m="1" aria-pressed="false">Hear: original voice</button><button type="button" id="vDl" hidden>Download vocal tracks</button><span id="vsTxt" style="align-self:center;color:#e6cfd6;font-size:13px;flex:none"></span></nav>
 <section id="stage" aria-label="Falling notes on a piano keyboard">
 <canvas id="cv"></canvas>
 <div id="ov"><div><p id="ovTxt">Building the demo tune…</p><div class="bar"><i id="ovBar"></i></div></div></div>
@@ -333,9 +334,11 @@ used.add(pick);o.line=pick;Object.assign(L[pick],{p:o.n,e:Math.max(o.e,o.s+0.05)
 const ord=L.map((l,q)=>({q,avg:l.c?l.sum/l.c:0,c:l.c})).sort((a,b)=>b.avg-a.avg),keep=ord.filter(x=>x.c>=Math.max(4,0.08*ns.length)),map={};
 for(const x of ord){const t=keep.length?keep.reduce((a,b)=>Math.abs(b.avg-x.avg)<Math.abs(a.avg-x.avg)?b:a):x;map[x.q]=Math.max(0,keep.indexOf(t))}
 for(const o of ns)o.line=map[o.line]||0;return keep.length||1}
+const VS={on:false,sig:'',sr:32000,tr:null,cur:null,tm:0};
+let origAB=null,origBlob=null;
 let vLine=-1,vCount=1;
-function showLines(){const el=$('vlines');if(!el)return;const on=st.preset==='voice'&&vCount>1;el.hidden=!on;if(!on)return;
-el.innerHTML=`<button type="button" data-l="-1" aria-pressed="${vLine<0}">All voices</button>`+Array.from({length:vCount},(_,q)=>`<button type="button" data-l="${q}" aria-pressed="${vLine===q}">Voice ${q+1}${q===0?' (top)':q===vCount-1?' (lowest)':''}</button>`).join('')}
+function showLines(){vBar();vRoute();vStale();const el=$('vlines');if(!el)return;const on=st.preset==='voice'&&vCount>1;el.hidden=!on;if(!on)return;
+el.innerHTML=`<button type="button" data-l="-1" aria-pressed="${vLine<0}">All voices</button>`+Array.from({length:vCount},(_,q)=>`<button type="button" data-l="${q}" aria-pressed="${vLine===q}">${vNames()[q]}</button>`).join('')}
 function finishPart(){const k=st.preset;if(PRE[k].tun)assignFrets(notes,PRE[k].tun);if(k==='voice'){vCount=(st.poly||1)>1?voiceLines(notes,Math.min(4,st.poly)):1;if(vCount<2)for(const o of notes)o.line=0;if(vLine>=vCount)vLine=-1}parts[k]=notes;rawParts[k]=raw;applyPolish()}
 async function run(x,x16){
 const my=++job;dur=x.length/SR;const view=st.preset;
@@ -719,7 +722,7 @@ $('minMs').addEventListener('input',e=>{st.minMs=+e.target.value;saveCfg();syncC
 ['cSing','cOver','cKey','cMerge','cSnap'].forEach(id=>$(id).addEventListener('change',async()=>{if(!spec||st.preset==='drums'||mParts.has(st.preset))return;if(await ensureArrays()){notes=cleanup(raw);finishPart();done()}}));
 $('syn').addEventListener('input',()=>{syncCtl();if(master)master.gain.value=+$('syn').value});
 let orgGain=null,lastOrg=0.8;
-const setOrg=()=>{const v=+$('org').value;au.muted=v===0;if(orgGain){orgGain.gain.value=v;au.volume=1}else au.volume=v;if(v>0)lastOrg=v;
+const setOrg=()=>{const v=+$('org').value;if(VS.cur!=null){au.muted=false;if(orgGain)orgGain.gain.value=1;au.volume=1}else{au.muted=v===0;if(orgGain){orgGain.gain.value=v;au.volume=1}else au.volume=v}if(v>0)lastOrg=v;
 const b=$('orgBtn');b.textContent='Original song: '+(v>0?'on':'off');b.setAttribute('aria-pressed',v>0)};
 $('orgBtn').addEventListener('click',()=>{ensureCtx();$('org').value=+$('org').value>0?0:lastOrg;syncCtl();setOrg()});
 $('org').addEventListener('input',()=>{syncCtl();setOrg()});
@@ -727,7 +730,7 @@ setOrg();syncCtl();
 
 /* ---------- loading ---------- */
 let url=null;
-function setSrc(blob){if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(blob);au.src=url}
+function setSrc(blob){if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(blob);au.src=url;origBlob=blob;VS.cur=null}
 async function loadFile(file){
 if(!file)return;const my=++job;au.pause();
 busy('Opening '+file.name+'…',0);
@@ -742,7 +745,7 @@ const r=await oc.startRendering();if(my!==job)return;
 const x16=await to16k(ab,d);if(my!==job)return;
 base=file.name.replace(/\.[^.]+$/,'');songKey=file.name+'|'+file.size;SH.bpm=0;
 $('fname').textContent='Now showing: '+file.name+(ab.duration>480?' (first 8 minutes)':'');
-setSrc(file);job--;await run(r.getChannelData(0),x16);
+origAB=ab;vReset();setSrc(file);job--;await run(r.getChannelData(0),x16);
 }catch(e){busy('That file couldn\'t be read as audio. Try MP3, WAV, M4A or MP4.',0)}
 }
 $('file').addEventListener('change',e=>{loadFile(e.target.files[0]);e.target.value=''});
@@ -777,7 +780,7 @@ const r=await oc.startRendering();if(my!==job)return;
 const x=r.getChannelData(0);let m=0;for(const s of x)if(Math.abs(s)>m)m=Math.abs(s);if(m>0)for(let i=0;i<x.length;i++)x[i]*=0.9/m;
 base='demo tune';$('fname').textContent='Now showing: a demo tune made in your browser.';
 const ab16=new AudioBuffer({length:x.length,sampleRate:SR,numberOfChannels:1});ab16.copyToChannel(x,0);const x16=await to16k(ab16,x.length/SR);if(my!==job)return;
-setSrc(wav(x));job--;await run(x,x16);
+origAB=ab16;vReset();setSrc(wav(x));job--;await run(x,x16);
 }
 $('demo').addEventListener('click',demo);
 
@@ -1111,6 +1114,83 @@ $('shBpm').addEventListener('change',e=>{const v=Math.max(40,Math.min(240,+e.tar
 $('shUnit').addEventListener('change',e=>{SH.unit=+e.target.value;shRender()});
 $('shXml').addEventListener('click',shSaveXml);$('shPrint').addEventListener('click',shPrint);
 addEventListener('resize',()=>{if(SH.on){clearTimeout(SH.tm);SH.tm=setTimeout(shRender,250)}});
+/* ---------- original-voice tracks: the real singing, lifted out of the recording ----------
+   The found vocal notes act as a guide. For each frame the exact pitch of every singer is tracked,
+   and only that singer's harmonics are kept from the original (favouring sound from the centre of the
+   stereo image). Each harmony line gets its own mask, so each one becomes its own track. */
+function vLead(){const ns=parts.voice||[],w=new Array(Math.max(1,vCount)).fill(0);for(const o of ns)w[Math.min(w.length-1,o.line||0)]+=(o.e-o.s)*(o.v||64);let b=0;for(let q=1;q<w.length;q++)if(w[q]>w[b])b=q;return b}
+function vNames(){const n=Math.max(1,vCount),ns=parts.voice||[],L=vLead(),avg=new Array(n).fill(0),c=new Array(n).fill(0);for(const o of ns){const q=Math.min(n-1,o.line||0);avg[q]+=o.n;c[q]++}
+const out=[];let h=0;for(let q=0;q<n;q++){if(q===L){out[q]='Lead voice';continue}h++;out[q]='Harmony '+h+(c[q]&&c[L]?(avg[q]/c[q]>avg[L]/c[L]?' (above)':' (below)'):'')}return out}
+function vSig(){const ns=parts.voice||[];let h=vCount;for(const o of ns)h=(h*31+Math.round(o.s*100)*7+o.n*13+(o.line||0)*5+Math.round(o.e*100))%1000000007;return ns.length+':'+h}
+const VN=2048,VH=512,VNB=VN/2+1,vWin=new Float64Array(VN).map((_,i)=>Math.sqrt(0.5-0.5*Math.cos(2*Math.PI*i/VN)));
+const vRev=new Uint32Array(VN).map((_,i)=>{let r=0;for(let b=1,j=i;b<VN;b<<=1,j>>=1)r=(r<<1)|(j&1);return r}),vCos=new Float64Array(VN/2).map((_,k)=>Math.cos(2*Math.PI*k/VN)),vSin=new Float64Array(VN/2).map((_,k)=>Math.sin(2*Math.PI*k/VN));
+function vfft(re,im){for(let i=0;i<VN;i++){const j=vRev[i];if(j>i){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
+for(let size=2;size<=VN;size<<=1){const half=size>>1,step=VN/size;for(let i=0;i<VN;i+=size)for(let j=0;j<half;j++){const k=j*step,a=i+j,b=a+half,c=vCos[k],s=vSin[k];
+const tr=re[b]*c+im[b]*s,ti=im[b]*c-re[b]*s;re[b]=re[a]-tr;im[b]=im[a]-ti;re[a]+=tr;im[a]+=ti}}}
+function wav16(x,sr){const b=new ArrayBuffer(44+x.length*2),v=new DataView(b);let p=0;const w=s=>{for(const c of s)v.setUint8(p++,c.charCodeAt(0))},u32=n=>{v.setUint32(p,n,true);p+=4},u16=n=>{v.setUint16(p,n,true);p+=2};
+w('RIFF');u32(36+x.length*2);w('WAVE');w('fmt ');u32(16);u16(1);u16(1);u32(sr);u32(sr*2);u16(2);u16(16);w('data');u32(x.length*2);new Int16Array(b,44).set(x);return new Blob([b],{type:'audio/wav'})}
+async function vSeparate(){
+const ns=(parts.voice||[]).slice().sort((a,b)=>a.s-b.s);if(!ns.length||!origAB){say('No singing found to lift out.');return false}
+const sig=vSig();if(VS.tr&&VS.sig===sig)return true;
+const my=job,sr=VS.sr,L=Math.max(1,Math.ceil(Math.min(dur,origAB.duration)*sr));busy('Lifting the voices out of the recording…',0);
+let M,S;try{const oc=new OfflineAudioContext(2,L,sr),s=oc.createBufferSource();s.buffer=origAB;s.connect(oc.destination);s.start();const r=await oc.startRendering();
+const a=r.getChannelData(0),b=r.getChannelData(1);M=new Float32Array(L);S=new Float32Array(L);for(let i=0;i<L;i++){M[i]=(a[i]+b[i])*0.5;S[i]=(a[i]-b[i])*0.5}}catch(e){done();say('Couldn\'t prepare the recording for this.');return false}
+const n=Math.max(1,vCount),nOut=n+1,df=sr/VN,fTop=Math.min(sr*0.45,14000),out=[],acc=[];for(let q=0;q<nOut;q++){out.push(new Int16Array(L));acc.push(new Float32Array(VN))}
+const re=new Float64Array(VN),im=new Float64Array(VN),Mr=new Float64Array(VNB),Mi=new Float64Array(VNB),mag=new Float64Array(VNB),cf=new Float64Array(VNB),W=[];for(let q=0;q<n;q++)W.push(new Float64Array(VNB));
+const Yr=[],Yi=[];for(let q=0;q<nOut+1;q++){Yr.push(new Float64Array(VNB));Yi.push(new Float64Array(VNB))}
+for(const o of ns)o._pc=undefined;
+const mi=b=>{const k=Math.floor(b);if(k<0||k+1>=VNB)return 0;const f=b-k;return mag[k]*(1-f)+mag[k+1]*f};
+const score=f=>{let s=0;for(let h=1;h<=8;h++){const b=h*f/df;if(b>=VNB-1)break;s+=mi(b)/Math.sqrt(h)}return s};
+const frames=Math.floor(L/VH)+3,pad=VN/2;let nx=0,act=[];
+for(let f=0;f<frames;f++){
+if(f%150===0){busy('Lifting the voices out of the recording…',f/frames);await new Promise(r=>setTimeout(r));if(my!==job){done();return false}}
+const p0=f*VH-pad,t=f*VH/sr;
+for(let i=0;i<VN;i++){const k=p0+i;if(k>=0&&k<L){re[i]=M[k]*vWin[i];im[i]=S[k]*vWin[i]}else{re[i]=0;im[i]=0}}
+vfft(re,im);
+for(let k=0;k<VNB;k++){const j=(VN-k)&(VN-1),mr=(re[k]+re[j])/2,mm=(im[k]-im[j])/2,sr2=(im[k]+im[j])/2,si=-(re[k]-re[j])/2,pm=mr*mr+mm*mm,ps=sr2*sr2+si*si;
+Mr[k]=mr;Mi[k]=mm;mag[k]=Math.sqrt(pm);const c=pm/(pm+ps+1e-12);cf[k]=0.3+0.7*Math.max(0,2*c-1)}
+while(nx<ns.length&&ns[nx].s-0.04<=t)act.push(ns[nx++]);act=act.filter(o=>o.e+0.08>=t);
+for(let q=0;q<n;q++)W[q].fill(0);
+for(const o of act){const g=Math.max(0,Math.min(1,(t-(o.s-0.04))/0.04,((o.e+0.08)-t)/0.08));if(g<=0)continue;
+const f0=440*2**((o.n-69)/12);let best=-1,bc=0;const lo=o._pc===undefined?-80:Math.max(-100,o._pc-30),hi=o._pc===undefined?80:Math.min(100,o._pc+30),st2=o._pc===undefined?10:5;
+for(let c=lo;c<=hi;c+=st2){const s=score(f0*2**(c/1200))-(o._pc===undefined?0:Math.abs(c-o._pc)*0.002*mag[Math.round(f0/df)]);if(s>best){best=s;bc=c}}o._pc=bc;
+const fr=f0*2**(bc/1200),w=W[Math.min(n-1,o.line||0)];
+for(let h=1;h<=60;h++){const fh=h*fr;if(fh>fTop)break;const b=fh/df,sg=Math.max(1.0,fh*0.0105/df),k0=Math.max(0,Math.floor(b-2.5*sg)),k1=Math.min(VNB-1,Math.ceil(b+2.5*sg));
+for(let k=k0;k<=k1;k++){const d=(k-b)/sg,v=g*Math.exp(-0.5*d*d);if(v>w[k])w[k]=v}}}
+for(let k=0;k<VNB;k++){let tot=0;for(let q=0;q<n;q++)tot+=W[q][k];
+if(tot<1e-4){for(let q=0;q<nOut;q++){Yr[q][k]=0;Yi[q][k]=0}continue}
+const sc=Math.min(1,tot)/tot*cf[k];for(let q=0;q<n;q++){const m=W[q][k]*sc;Yr[q][k]=Mr[k]*m;Yi[q][k]=Mi[k]*m}const ma=Math.min(1,tot)*cf[k];Yr[n][k]=Mr[k]*ma;Yi[n][k]=Mi[k]*ma}
+for(let q=0;q<nOut;q+=2){const a=q,b=q+1<nOut?q+1:-1;
+for(let k=0;k<VNB;k++){const ar=Yr[a][k],ai=Yi[a][k],br=b<0?0:Yr[b][k],bi=b<0?0:Yi[b][k];re[k]=ar-bi;im[k]=-(ai+br);if(k>0&&k<VN/2){re[VN-k]=ar+bi;im[VN-k]=-(-ai+br)}}
+vfft(re,im);const A=acc[a],B=b<0?null:acc[b];for(let i=0;i<VN;i++){const w=vWin[i]*0.5/VN;A[i]+=re[i]*w;if(B)B[i]+=-im[i]*w}}
+for(let q=0;q<nOut;q++){const A=acc[q],O=out[q];for(let i=0;i<VH;i++){const k=p0+i;if(k>=0&&k<L){const v=A[i]*32767;O[k]=v>32767?32767:v<-32768?-32768:v}}A.copyWithin(0,VH);A.fill(0,VN-VH)}}
+VS.tr={all:wav16(out[n],sr)};for(let q=0;q<n;q++)VS.tr[q]=wav16(out[q],sr);VS.sig=sig;VS.cur=null;done();return true}
+function vRoute(force){const want=VS.on&&st.preset==='voice'&&VS.tr,key=want?(vLine<0||vCount<2?'all':vLine):null;
+if(key===VS.cur&&!force)return;const blob=key==null?origBlob:VS.tr[key];if(!blob)return;
+const t=au.currentTime||0,was=!au.paused,rate=+$('speed').value||1;if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(blob);au.src=url;VS.cur=key;
+au.addEventListener('loadedmetadata',()=>{try{au.currentTime=Math.min(t,au.duration||t)}catch(e){}au.playbackRate=rate;au.preservesPitch=true;au.webkitPreservesPitch=true;lastT=t;if(was)au.play().catch(()=>{})},{once:true});setOrg();vBar()}
+function vBar(){const el=$('vsnd');if(!el)return;const on=st.preset==='voice'&&(parts.voice||[]).length>0&&!!origAB;el.hidden=!on;if(!on)return;
+el.querySelectorAll('[data-m]').forEach(b=>b.setAttribute('aria-pressed',(b.dataset.m==='1')===VS.on));
+const nm=vNames(),who=vCount<2||vLine<0?(vCount<2?'the lead voice':'all the voices'):nm[vLine].toLowerCase();
+$('vsTxt').textContent=VS.on?'Playing '+who+' from the original recording, with no instruments.':''}
+function vStale(){if(!VS.on||st.preset!=='voice'||vSig()===VS.sig)return;clearTimeout(VS.tm);VS.tm=setTimeout(async()=>{if(await vSeparate())vRoute(true)},800)}
+function vReset(){VS.on=false;VS.tr=null;VS.sig='';VS.cur=null}
+function zipMany(files){const enc=new TextEncoder(),parts2=[],cen=[];let off=0;
+for(const f of files){let c=0xFFFFFFFF;for(let i=0;i<f.data.length;i++)c=CRC[(c^f.data[i])&255]^(c>>>8);c=(c^0xFFFFFFFF)>>>0;const nb=enc.encode(f.name),h=new Uint8Array(30+nb.length),v=new DataView(h.buffer);
+v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,0x800,true);v.setUint32(14,c,true);v.setUint32(18,f.data.length,true);v.setUint32(22,f.data.length,true);v.setUint16(26,nb.length,true);h.set(nb,30);
+const ce=new Uint8Array(46+nb.length),w=new DataView(ce.buffer);w.setUint32(0,0x02014b50,true);w.setUint16(4,20,true);w.setUint16(6,20,true);w.setUint16(8,0x800,true);w.setUint32(16,c,true);w.setUint32(20,f.data.length,true);w.setUint32(24,f.data.length,true);w.setUint16(28,nb.length,true);w.setUint32(42,off,true);ce.set(nb,46);
+parts2.push(h,f.data);cen.push(ce);off+=h.length+f.data.length}
+const cl=cen.reduce((a,b)=>a+b.length,0),e=new Uint8Array(22),v=new DataView(e.buffer);v.setUint32(0,0x06054b50,true);v.setUint16(8,files.length,true);v.setUint16(10,files.length,true);v.setUint32(12,cl,true);v.setUint32(16,off,true);
+const all=new Uint8Array(off+cl+22);let p=0;for(const a of [...parts2,...cen,e]){all.set(a,p);p+=a.length}return all}
+async function vDownload(){if(!await vSeparate())return;busy('Packing the vocal tracks…',1);
+const nm=vNames(),fs=[],stem=(base.replace(/[^\p{L}\p{N} _-]/gu,'').trim()||'recording');
+for(let q=0;q<Math.max(1,vCount);q++)fs.push({name:stem+' - '+nm[q].replace(/[()]/g,'').trim()+'.wav',data:new Uint8Array(await VS.tr[q].arrayBuffer())});
+if(vCount>1)fs.push({name:stem+' - All voices.wav',data:new Uint8Array(await VS.tr.all.arrayBuffer())});
+done();await save(stem+' vocal tracks.zip',zipMany(fs))}
+
+$('vsnd').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='vDl'){vDownload();return}
+const on=b.dataset.m==='1';ensureCtx();if(on&&!await vSeparate()){vBar();return}VS.on=on;vRoute(true);vBar()});
+window.__vs={get VS(){return VS},vNames,vSeparate,info:()=>({n:(parts.voice||[]).length,lines:vCount,names:vNames(),bar:!$('vsnd').hidden,cur:VS.cur,muted:au.muted,txt:$('vsTxt').textContent}),setVoice(ns,c){parts.voice=ns;vCount=c;if(st.preset==='voice'){notes=ns;applyPolish()}}};
 function voiceDup(t0,L){const v=(parts.voice||[]).filter(o=>o.s>=t0&&o.s<t0+L);if(!v.length)return 1;const o=[];for(const k of mParts)if(k!=='drums')for(const n of parts[k]||[])if(n.s>=t0-0.1&&n.s<t0+L+0.1)o.push(n);
 let d=0;for(const n of v)if(o.some(m=>Math.abs(m.s-n.s)<0.06&&(m.n-n.n)%12===0))d++;return d/v.length}
 window.nc={_parts:()=>parts,render:ncRenderParts,state:ncState,set:ncSet,notes:ncNotes,ready:()=>$('ov').hidden&&!!modelOut};
@@ -1162,7 +1242,7 @@ function frame(){
 requestAnimationFrame(frame);
 let t=au.currentTime||0;
 if(loopB!=null&&!au.paused&&t>=loopB){t=loopA!=null?loopA:0;au.currentTime=t;lastT=t}
-if(!au.paused){if(t<lastT-0.05||t-lastT>0.5)lastT=t;else{const r=au.playbackRate||1;
+if(!au.paused&&VS.cur==null){if(t<lastT-0.05||t-lastT>0.5)lastT=t;else{const r=au.playbackRate||1;
 if(allParts){for(const k of Object.keys(parts)){const ns=parts[k];if(!ns||!ns.length||allSkip.has(k))continue;let a=0,b=ns.length;while(a<b){const m=(a+b)>>1;if(ns[m].s<=lastT)a=m+1;else b=m}
 for(let i=a;i<ns.length&&ns[i].s<=t;i++){const o=ns[i];if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,k)}}}
 else for(let i=firstAfter(lastT);i<notes.length&&notes[i].s<=t;i++){const o=notes[i];if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v)}lastT=t}}else lastT=t;
@@ -1222,7 +1302,7 @@ ev.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const nb=[...new TextEncoder().encode(name)
 for(const[t,on,n,v]of ev){tr.push(...vl(t-last),(on?0x90:0x80)|ch,n,v);last=t}tr.push(0,0xFF,0x2F,0);return [0x4D,0x54,0x72,0x6B,(tr.length>>>24)&255,(tr.length>>>16)&255,(tr.length>>>8)&255,tr.length&255,...tr]}
 function midi(all){const ks=all?Object.keys(parts).filter(k=>parts[k]&&parts[k].length):[st.preset];const tempo=[0x4D,0x54,0x72,0x6B,0,0,0,11,0,0xFF,0x51,3,0x07,0xA1,0x20,0,0xFF,0x2F,0];
 let body=[...tempo],nt=0;ks.forEach((k,i)=>{const ch=k==='drums'?9:PITCHED.indexOf(k);
-if(k==='voice'&&vCount>1&&(all||vLine<0)){for(let q=0;q<vCount;q++){body.push(...mtrk((parts.voice||[]).filter(o=>(o.line||0)===q),Math.min(15,10+q),progFor(k),'Voice '+(q+1)));nt++}return}
+if(k==='voice'&&vCount>1&&(all||vLine<0)){for(let q=0;q<vCount;q++){body.push(...mtrk((parts.voice||[]).filter(o=>(o.line||0)===q),Math.min(15,10+q),progFor(k),vNames()[q]));nt++}return}
 body.push(...mtrk(k===st.preset?notes:(polishOn?polishedFor(k):parts[k]),ch,progFor(k),PRE[k].label+(k==='voice'&&vLine>=0?' '+(vLine+1):'')));nt++});
 const n=nt+1,h=[0x4D,0x54,0x68,0x64,0,0,0,6,0,1,(n>>8)&255,n&255,0x01,0xE0];return new Uint8Array([...h,...body])}
 const CRC=new Uint32Array(256).map((_,n)=>{let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;return c});
