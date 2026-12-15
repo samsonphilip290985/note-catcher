@@ -1213,7 +1213,10 @@ addEventListener('resize',()=>{if(SH.on){clearTimeout(SH.tm);SH.tm=setTimeout(sh
    so all the tracks together add back up to the song. */
 function vLead(){const ns=parts.voice||[],w=new Array(Math.max(1,vCount)).fill(0);for(const o of ns)w[Math.min(w.length-1,o.line||0)]+=(o.e-o.s)*(o.v||64)**2;let b=0;for(let q=1;q<w.length;q++)if(w[q]>w[b])b=q;return b}
 function vNames(){const n=Math.max(1,vCount),ns=parts.voice||[],L=vLead(),avg=new Array(n).fill(0),c=new Array(n).fill(0);for(const o of ns){const q=Math.min(n-1,o.line||0);avg[q]+=o.n;c[q]++}
-const out=[];let h=0;for(let q=0;q<n;q++){if(q===L){out[q]='Lead voice';continue}h++;out[q]='Harmony '+h+(c[q]&&c[L]?(avg[q]/c[q]>avg[L]/c[L]?' (above)':' (below)'):'')}return out}
+// named by where each line sits against the lead, counting outwards: Harmony above, 2nd harmony above, Harmony below...
+const pos=q=>c[q]?avg[q]/c[q]:0,ord=['','','2nd ','3rd ','4th '],up=[],dn=[];for(let q=0;q<n;q++){if(q===L)continue;(pos(q)>=pos(L)?up:dn).push(q)}
+up.sort((a,b)=>pos(a)-pos(b));dn.sort((a,b)=>pos(b)-pos(a));const out=[];out[L]='Lead voice';
+up.forEach((q,i)=>{out[q]=(i?ord[i+1]+'harmony':'Harmony')+' above'});dn.forEach((q,i)=>{out[q]=(i?ord[i+1]+'harmony':'Harmony')+' below'});return out}
 const SEP_K=['piano','guitar','bass','lead'],SEP_B={piano:4e-4,guitar:1e-4,bass:2e-4,lead:0},SEP_REL={piano:.12,guitar:.12,bass:.1,lead:.08};
 function sepSig(){let h=vCount,c=0;for(const k of SEP_K.concat('voice','drums'))for(const o of parts[k]||[]){c++;h=(h*31+Math.round(o.s*100)*7+(o.n||0)*13+(o.line||0)*5+Math.round((o.e||o.s)*100)+(o.d?o.d.charCodeAt(0):0))%1000000007}return c+':'+h}
 function sepKeyNow(){const k=st.preset;return k==='voice'?(vCount<2||vLine<0?'vall':'v'+vLine):k}
