@@ -157,6 +157,7 @@ label.row em{font-style:normal;color:var(--mute);font-weight:400}
 <label class="row"><span>Tone <em id="toneV">Matched to the recording</em></span><input id="tone" type="range" min="-1" max="1" step="0.1" value="0"></label>
 <p id="sndTxt"></p>
 <p id="polTxt"></p>
+<label class="chk"><input type="checkbox" id="pFill" checked> Polished: fill missing passages by listening to the song</label>
 <label class="row"><span>Original recording volume <em id="orgV"></em></span><input id="org" type="range" min="0" max="1" step="0.05" value="0"></label>
 <label class="row">Fall speed<select id="look"><option value="4">Slow</option><option value="2.6" selected>Normal</option><option value="1.6">Fast</option></select></label>
 <label class="row">Left / right hand split<select id="split"><option value="48">C3</option><option value="55">G3</option><option value="60" selected>C4 (middle C)</option><option value="67">G4</option></select></label>
@@ -812,8 +813,9 @@ let polishOn=false,revSend=null;const polCache={},polInfo={};
 function polishedFor(k){const src=parts[k];if(!src)return[];const c=polCache[k];if(c&&c.src===src)return c.out;
 const r=k==='drums'?polishDrums(src):polishPitched(src,k);polCache[k]={src,out:r.out};polInfo[k]=r.info;return r.out}
 function applyPolish(keepTxt){const k=st.preset;notes=polishOn&&parts[k]?polishedFor(k):(parts[k]||notes||[]);if(k==='voice'&&vLine>=0)notes=notes.filter(o=>(o.line||0)===vLine);showLines();
-if(polishOn&&parts[k]){const i=polInfo[k]||{};$('polTxt').textContent='Polished: '+[i.removed?i.removed+' stray note'+(i.removed>1?'s':'')+' removed':'',i.added?i.added+' missed hit'+(i.added>1?'s':'')+' filled in':'',i.joined?'notes joined and held smoothly':''].filter(Boolean).join(', ')+'. Note timing is unchanged.'}
+if(polishOn&&parts[k]){const i=polInfo[k]||{};$('polTxt').textContent='Polished: '+[i.removed?i.removed+' stray note'+(i.removed>1?'s':'')+' removed':'',i.added?i.added+' missed hit'+(i.added>1?'s':'')+' filled in':'',i.joined?'notes joined and held smoothly':'',i.flow?i.flow+' note'+(i.flow>1?'s':'')+' added in '+(i.rep+i.chord)+' gap'+(i.rep+i.chord>1?'s':'')+' by listening to the song (shown faded)':''].filter(Boolean).join(', ')+'. Note timing is unchanged.'}
 else $('polTxt').textContent='';lastT=au.currentTime||0;stats();if(SH.on){clearTimeout(SH.tm);SH.tm=setTimeout(shRender,150)}}
+$('pFill').addEventListener('change',()=>{for(const k in polCache)delete polCache[k];if(polishOn)applyPolish()});
 $('polBtn').addEventListener('click',()=>{polishOn=!polishOn;const b=$('polBtn');b.textContent='Polished: '+(polishOn?'on':'off');b.setAttribute('aria-pressed',polishOn);
 if(revSend)revSend.gain.value=polishOn?0.22:0;applyPolish()});
 const median=a=>{if(!a.length)return 0;const b=[...a].sort((x,y)=>x-y);return b[b.length>>1]};
@@ -838,6 +840,8 @@ for(const o of ns){if(drop.has(o))continue;
 ns=ns.filter(o=>!drop.has(o));
 // 6. single-line parts: one note at a time (keep the stronger, trim the other)
 if(mono){const keep=[];for(const o of ns){const prev=keep[keep.length-1];if(prev&&o.s-prev.s<0.04){if(o.v>prev.v*1.2||(k==='bass'&&o.n<prev.n&&o.v>prev.v*0.8))keep[keep.length-1]=o;continue}if(prev&&prev.e>o.s)prev.e=o.s;keep.push(o)}ns=keep}
+// 6b. fill missing passages from the flow of the song
+const FL=flowFill(ns,k);if(FL.add.length){ns=ns.concat(FL.add).sort((a,b)=>a.s-b.s||a.n-b.n)}
 // 7. fill gaps: join melody notes, hold chords until the next chord (like a sustain pedal)
 let joined=0;const starts=[...new Set(ns.map(o=>Math.round(o.s*50)/50))].sort((a,b)=>a-b);
 const nextStart=t=>{let lo=0,hi=starts.length;while(lo<hi){const m=(lo+hi)>>1;if(starts[m]<=t+0.03)lo=m+1;else hi=m}return lo<starts.length?starts[lo]:null};
@@ -849,7 +853,72 @@ for(const o of ns){const nx=nextStart(o.s);let target=null;
 // 8. even out the loudness: no harsh spikes, no near-silent notes
 const vs=ns.map(o=>o.v);for(let i=0;i<ns.length;i++){const loc=median(vs.slice(Math.max(0,i-6),i+7));ns[i].v=Math.max(45,Math.min(125,Math.round(0.85*vs[i]+0.15*loc)))}
 if(PRE[k]&&PRE[k].tun)assignFrets(ns,PRE[k].tun);
-return{out:ns,info:{removed:n0-ns.length,added:0,joined}}}
+return{out:ns,info:{removed:Math.max(0,n0-(ns.length-FL.add.length)),added:0,joined,flow:FL.add.length,rep:FL.rep,chord:FL.chord}}}
+// Listening to the flow of the song: fill passages where this part went missing.
+// The song is cut into 2-beat stretches. Each stretch gets a harmony fingerprint (chroma) from the recording itself.
+// A gap is filled by copying the part from the closest-matching stretch elsewhere in the song (a repeat of the same section),
+// or, failing that, by re-voicing the part's nearest passage onto the chord the recording is playing there.
+let FF_PC=null;
+function flowFill(ns,k){const none={add:[],rep:0,chord:0};if(!$('pFill').checked||!spec||!frames||ns.length<12||k==='drums')return none;
+const tm=shTempo();if(!tm||!tm.bpm)return none;const P=60/tm.bpm,U=2*P;let u0=shBar(tm.bpm,tm.beat0);while(u0-U>=0)u0-=U;
+const nU=Math.floor((dur-u0)/U);if(nU<8)return none;
+if(!FF_PC){FF_PC=new Int8Array(MAXB).fill(-1);const bw=SR/N;for(let b=1;b<MAXB;b++){const f=b*bw;if(f<55||f>2100)continue;FF_PC[b]=((Math.round(12*Math.log2(f/440))+69)%12+12)%12}}
+const ch=new Float32Array(nU*12),loud=new Float32Array(nU);
+for(let u=0;u<nU;u++){const fa=Math.max(0,Math.floor((u0+u*U)*FPS)),fb=Math.min(frames,Math.floor((u0+(u+1)*U)*FPS));
+ for(let f=fa;f<fb;f++){const o=f*MAXB;for(let b=1;b<MAXB;b++){const m=spec[o+b];loud[u]+=m*m;const pc=FF_PC[b];if(pc>=0)ch[u*12+pc]+=m}}
+ let s=0;for(let q=0;q<12;q++)s+=ch[u*12+q]**2;s=Math.sqrt(s)||1;for(let q=0;q<12;q++)ch[u*12+q]/=s}
+// how much this part plays in each stretch: note starts, and how much of the time something is sounding
+const act=new Float32Array(nU),cov=new Float32Array(nU);
+for(const o of ns){const u=Math.floor((o.s-u0)/U);if(u>=0&&u<nU)act[u]++;
+ for(let w=Math.max(0,Math.floor((o.s-u0)/U));w<=Math.min(nU-1,Math.floor((o.e-u0)/U));w++){const a=Math.max(o.s,u0+w*U),b=Math.min(o.e,u0+(w+1)*U);if(b>a)cov[w]+=(b-a)/U}}
+const on=[];for(let u=0;u<nU;u++)if(act[u]>0)on.push(act[u]);if(on.length<6)return none;
+const aMed=median(on),lMed=median([...loud].filter(x=>x>0)),isGap=u=>act[u]<=Math.max(0,Math.floor(0.25*aMed))&&cov[u]<0.25,isOn=u=>act[u]>=Math.max(1,0.5*aMed);
+let first=-1,last=-1;for(let u=0;u<nU;u++)if(isOn(u)){if(first<0)first=u;last=u}if(first<0)return none;
+// does the trained model hear this instrument faintly in the stretch? (only for the parts it finds)
+const fi=MFAM.indexOf(k),M=modelOut,faint=u=>{if(!M||fi<0)return k==='voice'?0:1;const a=Math.max(0,Math.floor((u0+u*U)*MFPS)),b=Math.min(M.T,Math.floor((u0+(u+1)*U)*MFPS));let mx=0;for(let f=a;f<b;f++){const o=f*352+fi*88;for(let p=0;p<88;p++)if(M.frame[o+p]>mx)mx=M.frame[o+p]}return mx};
+const dot=(i,j)=>{let s=0;for(let q=0;q<12;q++)s+=ch[i*12+q]*ch[j*12+q];return s};
+const sim=(i,j)=>{let s=0,c=0;for(const d of[-1,0,1]){const a=i+d,b=j+d;if(a<0||b<0||a>=nU||b>=nU)continue;s+=d?dot(a,b):2*dot(a,b);c+=d?1:2}return c?s/c:0};
+const chord=u=>{let best=-1,r=0,mi=false;for(let root=0;root<12;root++)for(const m of[false,true]){const s=(ch[u*12+root]+ch[u*12+(root+(m?3:4))%12]+ch[u*12+(root+7)%12])/Math.sqrt(3);if(s>best){best=s;r=root;mi=m}}return{r,mi,conf:best}};
+const notesIn=u=>ns.filter(o=>o.s>=u0+u*U&&o.s<u0+(u+1)*U&&!o.fill);
+const others=[];for(const q of Object.keys(parts))if(q!==k)for(const o of parts[q]||[])others.push(o.s);others.sort((a,b)=>a-b);
+const fit=(j,i)=>{const dt0=(i-j)*U,a=u0+j*U-P,b=u0+(j+1)*U+P,src=others.filter(t=>t>=a&&t<b);if(src.length<3)return dt0;let best=dt0,bs=-1;
+ for(let d=-0.25;d<=0.25001;d+=0.01){let c=0;for(const t of src){const x=t+dt0+d;let lo2=0,hi2=others.length;while(lo2<hi2){const m=(lo2+hi2)>>1;if(others[m]<x)lo2=m+1;else hi2=m}
+  const nb=Math.min(lo2<others.length?Math.abs(others[lo2]-x):9,lo2?Math.abs(others[lo2-1]-x):9);c+=Math.exp(-0.5*(nb/0.03)**2)}c-=Math.abs(d)*0.5;if(c>bs){bs=c;best=dt0+d}}return best};
+// gaps, as runs of stretches
+const add=[];let rep=0,crd=0;const lo=PRE[k].lo||21,hi=PRE[k].hi||108;
+// listen: how strongly a pitch rings in the recording just after time t, against the spectrum around it
+const bwh=SR/N,sal=(n,t)=>{const f0=440*2**((n-69)/12),fa=Math.max(0,Math.floor(t*FPS)),fb=Math.min(frames,fa+Math.max(2,Math.round(0.12*FPS)));let s=0,c=0;
+ for(let f=fa;f<fb;f++){const o=f*MAXB;let e=0;for(let h=1;h<=3;h++){const b=Math.round(h*f0/bwh);if(b<2||b>=MAXB-1)break;e+=Math.max(spec[o+b-1],spec[o+b],spec[o+b+1])/h}
+  const b0=Math.max(2,Math.round(f0/bwh*0.7)),b1=Math.min(MAXB-1,Math.round(f0/bwh*1.45));let m=0,cn=0;for(let b=b0;b<=b1;b++){m+=spec[o+b];cn++}s+=e/((m/cn)+1e-9);c++}return c?s/c:0};
+const own=[];for(const o of ns)if(!o.fill&&isFinite(o.s))own.push(sal(o.n,o.s));const thr=own.length>8?[...own].sort((a,b)=>a-b)[Math.floor(own.length*0.5)]:0;
+const pick=(n,s,alts)=>{if(sal(n,s)>=thr)return n;let best=null,bv=thr;for(const m of alts){if(m<lo||m>hi)continue;const v=sal(m,s);if(v>=bv){bv=v;best=m}}return best};
+const clash=(n,s,e)=>ns.some(o=>o.n===n&&o.s<e&&o.e>s)||add.some(o=>o.n===n&&o.s<e&&o.e>s);
+for(let i=first+1;i<last;i++){if(!isGap(i)||loud[i]<0.15*lMed)continue;
+ let a=i,b=i;while(a-1>first&&isGap(a-1))a--;while(b+1<last&&isGap(b+1))b++;const runLen=b-a+1;
+ const fv=faint(i),heard=fv>=0.08;
+ // a. notes the trained model hears faintly here (just under its usual cut-off) that fit the chord the recording plays
+ if(M&&fi>=0&&fv>=0.12){const cu=chord(i),ct=cu.conf>=0.55?new Set([0,cu.mi?3:4,7].map(x=>(cu.r+x)%12)):null,ky=findKey(ns),fa=Math.max(1,Math.floor((u0+i*U)*MFPS)),fb=Math.min(M.T-1,Math.floor((u0+(i+1)*U)*MFPS));let c=0;
+  for(let q=Math.max(0,lo-21);q<=Math.min(87,hi-21);q++){const n=21+q,pc=n%12;if(ct?!ct.has(pc):(ky&&!ky.set.has(pc)))continue;const cc=fi*88+q;
+   for(let f=fa;f<fb;f++){const v=M.onset[f*352+cc];if(v<0.12||v<M.onset[(f-1)*352+cc]||v<M.onset[(f+1)*352+cc])continue;let e=f+1;while(e<M.T&&M.frame[e*352+cc]>0.2)e++;
+    const s0=f/MFPS,e0=Math.max(e,f+4)/MFPS;if(sal(n,s0)<thr*0.8||clash(n,s0,e0))continue;add.push({n,s:s0,e:e0,v:Math.round(45+60*v),fill:1});c++;f+=3}}
+  if(c){crd++;continue}}
+ // b. the same section elsewhere in the song, where this part does play
+ let bj=-1,bs=0;for(let j=0;j<nU;j++){if(Math.abs(j-i)<2||!isOn(j))continue;const s=sim(i,j);if(s>bs){bs=s;bj=j}}
+ const needRep=k==='voice'?0.93:0.9;
+ if(bj>=0&&bs>=needRep&&(k==='voice'||fv>=0.12)){const dt=fit(bj,i);let c=0;
+  for(const o of notesIn(bj)){const s=o.s+dt,e=o.e+dt,n=pick(o.n,s,[o.n-12,o.n+12]);if(n!=null&&!clash(n,s,e)){add.push({...o,n,s,e,v:Math.round(o.v*0.9),fill:1});c++}}if(c){rep++;continue}}
+ // c. the chord the recording plays here, in the style of this part's nearest passage
+ if(k==='voice')continue;if(fv<0.15)continue;
+ const cur=chord(i);if(cur.conf<0.6)continue;
+ let tj=-1;for(let d=1;d<nU;d++){if(i-d>=0&&isOn(i-d)){tj=i-d;break}if(i+d<nU&&isOn(i+d)){tj=i+d;break}}if(tj<0)continue;
+ const tc=chord(tj),dt=fit(tj,i);let c=0;
+ for(const o of notesIn(tj)){const rel=((o.n-tc.r)%12+12)%12;let iv;
+  if(rel===0)iv=0;else if(rel===3||rel===4)iv=cur.mi?3:4;else if(rel===7)iv=7;else{const ct=[0,cur.mi?3:4,7];iv=ct.reduce((x,y)=>Math.min(Math.abs(rel-x),12-Math.abs(rel-x))<=Math.min(Math.abs(rel-y),12-Math.abs(rel-y))?x:y)}
+  const pc=(cur.r+iv)%12;let n=o.n-6;while(((n%12)+12)%12!==pc)n++;if(n<lo)n+=12;if(n>hi)n-=12;
+  const s=o.s+dt,e=o.e+dt,ct=[0,cur.mi?3:4,7].map(x=>(cur.r+x)%12),alts=[];for(let m=n-5;m<=n+5;m++)if(m!==n&&ct.includes(((m%12)+12)%12))alts.push(m);alts.push(n-12,n+12);
+  const n2=pick(n,s,alts);if(n2!=null&&!clash(n2,s,e)){add.push({...o,n:n2,s,e,v:Math.round(o.v*0.85),fill:1});c++}}
+ if(c)crd++}
+return{add,rep,chord:crd}}
 function polishDrums(src){
 const hs=src.map(o=>({...o})).sort((a,b)=>a.s-b.s),n0=hs.length,tp=findTempo(src);if(!tp||hs.length<16)return{out:hs,info:{}};
 const g=tp/4;let ph=0,bp=1e9;for(let t=0;t<g;t+=g/16){let e=0;for(const o of hs){const r=(o.s-t)/g;e+=Math.abs(r-Math.round(r))}if(e<bp){bp=e;ph=t}}
@@ -1233,7 +1302,7 @@ const z=await blobZip(fs);done();let data=z;try{if(dl)data=new Uint8Array(await 
 
 $('vsnd').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='vDl'){vDownload();return}
 const on=b.dataset.m==='1';ensureCtx();if(on&&!await vSeparate()){vBar();return}VS.on=on;vRoute(true);vBar()});
-window.__vs={get VS(){return VS},vNames,vSeparate,sepEnsure,sepAllKeys,info:()=>({n:(parts.voice||[]).length,lines:vCount,names:vNames(),bar:!$('vsnd').hidden,cur:VS.cur,muted:au.muted,txt:$('vsTxt').textContent}),setVoice(ns,c){parts.voice=ns;vCount=c;if(st.preset==='voice'){notes=ns;applyPolish()}}};
+window.__vs={polish(k){delete polCache[k];return polishedFor(k)},setPart(k,ns){parts[k]=ns},info2:k=>polInfo[k],tempo:()=>shTempo(),vNames,vSeparate,sepEnsure,sepAllKeys,info:()=>({n:(parts.voice||[]).length,lines:vCount,names:vNames(),bar:!$('vsnd').hidden,cur:VS.cur,muted:au.muted,txt:$('vsTxt').textContent}),setVoice(ns,c){parts.voice=ns;vCount=c;if(st.preset==='voice'){notes=ns;applyPolish()}}};
 function voiceDup(t0,L){const v=(parts.voice||[]).filter(o=>o.s>=t0&&o.s<t0+L);if(!v.length)return 1;const o=[];for(const k of mParts)if(k!=='drums')for(const n of parts[k]||[])if(n.s>=t0-0.1&&n.s<t0+L+0.1)o.push(n);
 let d=0;for(const n of v)if(o.some(m=>Math.abs(m.s-n.s)<0.06&&(m.n-n.n)%12===0))d++;return d/v.length}
 window.nc={_parts:()=>parts,render:ncRenderParts,state:ncState,set:ncSet,notes:ncNotes,ready:()=>$('ov').hidden&&!!modelOut};
@@ -1308,7 +1377,7 @@ for(const o of notes){if(o.s>t+look)break;if(o.e<t-0.05)continue;const k=kx[o.n]
 if(o.s<=t&&o.e>t)act[o.n]=1;
 const y1=kbT-(o.s-t)*pps,y0=kbT-(o.e-t)*pps,left=o.n<split;
 g.fillStyle=left?(BLK[o.n%12]?'#2f8fd6':'#5cb8ff'):(BLK[o.n%12]?'#e2643a':'#ff8a5c');
-rr(k[0]+1,y0,k[1]-2,Math.max(3,y1-y0-1),4);
+if(o.fill)g.globalAlpha=0.5;rr(k[0]+1,y0,k[1]-2,Math.max(3,y1-y0-1),4);g.globalAlpha=1;
 if(showN&&k[1]>=16&&y1-y0>18&&y1>14){g.fillStyle='#2a0915';g.fillText(NAMES[o.n%12],k[0]+k[1]/2,Math.min(y1,kbT)-6)}}
 g.restore();
 for(let n=lo;n<=hi;n++){if(BLK[n%12])continue;const[x,w]=kx[n];g.fillStyle=act[n]?(n<split?'#5cb8ff':'#ff8a5c'):'#f7f0e6';g.fillRect(x+0.5,kbT,w-1,kbH-2);
