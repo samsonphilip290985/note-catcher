@@ -242,7 +242,7 @@ const SR=22050,N=4096,HOP=512,MAXB=1100,FPS=SR/HOP;
 const NAMES=['C','C♯','D','E♭','E','F','F♯','G','A♭','A','B♭','B'];
 const nm=n=>NAMES[n%12]+(Math.floor(n/12)-1);
 const BLK=[0,1,0,1,0,0,1,0,1,0,1,0];
-const PRE={piano:{label:'Piano',lo:21,hi:108,poly:6,prog:0,view:'keys'},guitar:{label:'Guitar',lo:40,hi:88,poly:6,prog:25,view:'strings',tun:[40,45,50,55,59,64],sn:['E','A','D','G','B','e']},bass:{label:'Bass',lo:28,hi:55,poly:1,prog:33,view:'strings',tun:[28,33,38,43],sn:['E','A','D','G']},voice:{label:'Voice / melody',lo:48,hi:84,poly:1,prog:53,view:'keys'},lead:{label:'Strings, wind & synth',lo:55,hi:96,poly:1,prog:40,view:'keys'},drums:{label:'Drums',view:'drums',prog:0}};
+const PRE={piano:{label:'Piano',lo:21,hi:108,poly:6,prog:0,view:'keys'},guitar:{label:'Guitar',lo:40,hi:88,poly:6,prog:25,view:'strings',tun:[40,45,50,55,59,64],sn:['E','A','D','G','B','e']},bass:{label:'Bass',lo:28,hi:55,poly:1,prog:33,view:'strings',tun:[28,33,38,43],sn:['E','A','D','G']},voice:{label:'Voice / melody',lo:48,hi:84,poly:3,prog:53,view:'keys'},lead:{label:'Strings, wind & synth',lo:55,hi:96,poly:1,prog:40,view:'keys'},drums:{label:'Drums',view:'drums',prog:0}};
 const PITCHED=['piano','guitar','bass','voice','lead'];
 const cfg={};for(const k of PITCHED)cfg[k]={lo:PRE[k].lo,hi:PRE[k].hi,poly:PRE[k].poly,thr:0.22,minMs:80};
 const parts={},rawParts={};let arraysFor=null;
@@ -325,22 +325,33 @@ p2=p1;p1=s0;c2=c1;c1=v}
 if(on>=0)close(on,last)}
 out.sort((a,b)=>a.s-b.s||a.n-b.n);raw=out;notes=cleanup(out);finishPart();
 }
-function voiceLines(ns,maxL){const L=[];let i=0;
-while(i<ns.length){let j=i;while(j<ns.length&&ns[j].s-ns[i].s<0.05)j++;const grp=ns.slice(i,j).sort((a,b)=>b.n-a.n),used=new Set();
-for(const o of grp){let pick=-1,best=1e9;for(let q=0;q<L.length;q++){if(used.has(q)||L[q].e>o.s+0.06)continue;const c=Math.abs(L[q].p-o.n);if(c<best){best=c;pick=q}}
-if(pick<0&&L.length<maxL){L.push({p:o.n,e:o.e,sum:0,c:0});pick=L.length-1}
-if(pick<0){for(let q=0;q<L.length;q++){if(used.has(q))continue;const c=Math.abs(L[q].p-o.n);if(c<best){best=c;pick=q}}}if(pick<0)pick=0;
-used.add(pick);o.line=pick;Object.assign(L[pick],{p:o.n,e:Math.max(o.e,o.s+0.05)});L[pick].sum+=o.n;L[pick].c++}i=j}
-// number the lines from the top down, and fold tiny ones (a handful of stray notes) into the nearest line
-const ord=L.map((l,q)=>({q,avg:l.c?l.sum/l.c:0,c:l.c})).sort((a,b)=>b.avg-a.avg),keep=ord.filter(x=>x.c>=Math.max(4,0.08*ns.length)),map={};
-for(const x of ord){const t=keep.length?keep.reduce((a,b)=>Math.abs(b.avg-x.avg)<Math.abs(a.avg-x.avg)?b:a):x;map[x.q]=Math.max(0,keep.indexOf(t))}
-for(const o of ns)o.line=map[o.line]||0;return keep.length||1}
+function dropGhosts(ns){const out=[];for(const o of ns){let ghost=false;for(const q of ns){if(q===o)continue;const d=o.n-q.n;if(d!==12&&d!==19&&d!==24)continue;
+ const ov=Math.min(o.e,q.e)-Math.max(o.s,q.s);if(ov>=0.5*(o.e-o.s)&&Math.abs(o.s-q.s)<0.12&&o.v<=q.v+12){ghost=true;break}}if(!ghost)out.push(o)}return out}
+function voiceLines(ns,maxL){
+// singers in harmony rarely cross: at each moment the highest note is the top line, the next one down the second line, and so on
+if(!ns.length)return 1;const mid=o=>(o.s+o.e)/2,conc=o=>{const t=mid(o);return ns.filter(q=>q.s<=t&&q.e>t)};
+// how many sing at once: the most voices heard together for at least 40% of the time anyone is singing
+const t0=Math.min(...ns.map(o=>o.s)),t1=Math.max(...ns.map(o=>o.e)),G=0.02,nG=Math.max(1,Math.ceil((t1-t0)/G)),cg=new Uint8Array(nG);
+for(const o of ns)for(let g=Math.floor((o.s-t0)/G);g<Math.min(nG,Math.ceil((o.e-t0)/G));g++)if(cg[g]<255)cg[g]++;
+let sung=0;const at=new Array(10).fill(0);for(const c of cg)if(c){sung++;for(let k=1;k<=Math.min(9,c);k++)at[k]++}
+let nL=1;for(let k=2;k<=maxL;k++)if(at[k]>=0.4*sung)nL=k;
+if(nL<2){for(const o of ns)o.line=0;return 1}
+const lp=new Array(nL).fill(null),ord=ns.slice().sort((a,b)=>a.s-b.s);
+for(const o of ord){const C=conc(o).sort((a,b)=>b.n-a.n),c=C.length,r=Math.max(0,C.indexOf(o));let line;
+ if(c>=nL)line=Math.min(r,nL-1);
+ else{let best=1e9;for(let q=r;q<=r+(nL-c);q++){const d=lp[q]==null?6:Math.abs(lp[q]-o.n);if(d<best){best=d;line=q}}}
+ o.line=line;lp[line]=o.n}
+// a line with only a handful of notes joins the closest line
+const cnt=new Array(nL).fill(0),sum=new Array(nL).fill(0);for(const o of ns){cnt[o.line]++;sum[o.line]+=o.n}
+const keep=[];for(let q=0;q<nL;q++)if(cnt[q]>=Math.max(3,0.05*ns.length))keep.push(q);if(keep.length<2){for(const o of ns)o.line=0;return 1}
+const map={};for(let q=0;q<nL;q++){const av=cnt[q]?sum[q]/cnt[q]:0;map[q]=keep.includes(q)?keep.indexOf(q):keep.reduce((x,y)=>Math.abs(sum[y]/cnt[y]-av)<Math.abs(sum[x]/cnt[x]-av)?y:x,keep[0]);if(!keep.includes(q))map[q]=keep.indexOf(map[q])}
+for(const o of ns)o.line=map[o.line];return keep.length}
 const VS={on:false,sig:'',sr:32000,tr:null,cur:null,tm:0,busy:false};
 let origAB=null,origBlob=null;
 let vLine=-1,vCount=1;
 function showLines(){vBar();vRoute();vStale();const el=$('vlines');if(!el)return;const on=st.preset==='voice'&&vCount>1;el.hidden=!on;if(!on)return;
 el.innerHTML=`<button type="button" data-l="-1" aria-pressed="${vLine<0}">All voices</button>`+Array.from({length:vCount},(_,q)=>`<button type="button" data-l="${q}" aria-pressed="${vLine===q}">${vNames()[q]}</button>`).join('')}
-function finishPart(){const k=st.preset;if(PRE[k].tun)assignFrets(notes,PRE[k].tun);if(k==='voice'){vCount=(st.poly||1)>1?voiceLines(notes,Math.min(4,st.poly)):1;if(vCount<2)for(const o of notes)o.line=0;if(vLine>=vCount)vLine=-1}parts[k]=notes;rawParts[k]=raw;applyPolish()}
+function finishPart(){const k=st.preset;if(PRE[k].tun)assignFrets(notes,PRE[k].tun);if(k==='voice'){if((st.poly||1)>1)notes=dropGhosts(notes);vCount=(st.poly||1)>1?voiceLines(notes,Math.min(4,st.poly)):1;if(vCount<2)for(const o of notes)o.line=0;if(vLine>=vCount)vLine=-1}parts[k]=notes;rawParts[k]=raw;applyPolish()}
 async function run(x,x16){lastX16=x16;
 const my=++job;dur=x.length/SR;const view=st.preset;
 for(const k in parts)delete parts[k];modelOut=null;mParts.clear();arraysFor=null;
@@ -550,7 +561,7 @@ function applyTuning(key,type){type=type||songType;const d=TS.get(),own0=(d.song
 learned=((d.types||{})[type])||{},cb=(COLAB&&COLAB.types&&COLAB.types[type])||{};
 FILT={...TYPE_DEF[type],...(cb.filt||{}),...(learned.filt||{}),...(own0&&own0.filt||{})};
 for(const k of Object.keys(TUNE)){const x=(own&&own[k])||(learned.parts||{})[k]||(cb.parts||{})[k];if(sens[k])sens[k]=x&&x.sens?{...x.sens}:{...SENS_DEF};TUNE[k]=Object.assign(TUNE_DEF(k),x&&x.tune||{});
-if(k==='voice'&&typeof cfg!=='undefined'&&cfg.voice)Object.assign(cfg.voice,{poly:PRE.voice.poly,thr:0.22,minMs:80},x&&x.det||{})}
+if(k==='voice'&&typeof cfg!=='undefined'&&cfg.voice){Object.assign(cfg.voice,{poly:PRE.voice.poly,thr:0.22,minMs:80},x&&x.det||{});cfg.voice.poly=Math.max(cfg.voice.poly,PRE.voice.poly)}}
 for(const k in busyCache)delete busyCache[k];return !!own0}
 function antiTwitch(out,k){const F=FILT,mn=k==='guitar'?0:F.minNote,by={},res=[];for(const o of out)(by[o.n]=by[o.n]||[]).push(o);
 for(const n in by){let prev=null;for(const o of by[n]){if(prev&&F.merge&&o.s-prev.s<F.merge&&o.v<prev.v+8){prev.e=Math.max(prev.e,o.e);continue}res.push(o);prev=o}}
@@ -1200,7 +1211,7 @@ addEventListener('resize',()=>{if(SH.on){clearTimeout(SH.tm);SH.tm=setTimeout(sh
    harmonics are given to its instrument (or singer). Drums take the short, noisy part of the sound around each
    hit. Where several claim the same sound it is shared; whatever nobody claims goes to "Everything else",
    so all the tracks together add back up to the song. */
-function vLead(){const ns=parts.voice||[],w=new Array(Math.max(1,vCount)).fill(0);for(const o of ns)w[Math.min(w.length-1,o.line||0)]+=(o.e-o.s)*(o.v||64);let b=0;for(let q=1;q<w.length;q++)if(w[q]>w[b])b=q;return b}
+function vLead(){const ns=parts.voice||[],w=new Array(Math.max(1,vCount)).fill(0);for(const o of ns)w[Math.min(w.length-1,o.line||0)]+=(o.e-o.s)*(o.v||64)**2;let b=0;for(let q=1;q<w.length;q++)if(w[q]>w[b])b=q;return b}
 function vNames(){const n=Math.max(1,vCount),ns=parts.voice||[],L=vLead(),avg=new Array(n).fill(0),c=new Array(n).fill(0);for(const o of ns){const q=Math.min(n-1,o.line||0);avg[q]+=o.n;c[q]++}
 const out=[];let h=0;for(let q=0;q<n;q++){if(q===L){out[q]='Lead voice';continue}h++;out[q]='Harmony '+h+(c[q]&&c[L]?(avg[q]/c[q]>avg[L]/c[L]?' (above)':' (below)'):'')}return out}
 const SEP_K=['piano','guitar','bass','lead'],SEP_B={piano:4e-4,guitar:1e-4,bass:2e-4,lead:0},SEP_REL={piano:.12,guitar:.12,bass:.1,lead:.08};
