@@ -60,6 +60,7 @@ input[type=range]{accent-color:var(--acc);height:44px}
 </header>
 <nav class="views" id="chips" aria-label="Instrument to show"></nav>
 <nav class="views" id="vlines" aria-label="Vocal harmony line" hidden></nav>
+<nav class="views" id="glines" aria-label="Guitar sound" hidden></nav>
 <nav class="views" id="vsnd" aria-label="What to hear for the voice" hidden><button type="button" data-m="0" aria-pressed="true">Hear: found notes</button><button type="button" data-m="1" aria-pressed="false">Hear: original voice</button><button type="button" id="vDl" hidden>Download separated tracks</button><span id="vsTxt" style="align-self:center;color:#e6cfd6;font-size:13px;flex:none"></span></nav>
 <section id="stage" aria-label="Falling notes on a piano keyboard">
 <canvas id="cv"></canvas>
@@ -670,7 +671,7 @@ if(PRE[k].tun)assignFrets(ns,PRE[k].tun);
 const ki=k==='drums'?null:findKey(ns);
 if(k==='drums'){const c={};for(const o of ns)c[o.d]=(c[o.d]||0)+1;mInfo[k]=DRUMS.filter(d=>c[d.k]).map(d=>d.label+' '+c[d.k]).join(', ')+(tp?'. Beat ≈ '+Math.round(60/tp)+' bpm.':'.')}
 else mInfo[k]=(ki&&ns.length?'Detected key: '+ki.name+'. ':'')+(tp?'Beat ≈ '+Math.round(60/tp)+' bpm.':'');
-parts[k]=ns;if(st.preset===k){notes=ns;syncModel();applyPolish()}}
+if(k==='guitar'&&G5K&&modelOut===g5For)guitarTones(ns);parts[k]=ns;if(st.preset===k){notes=ns;syncModel();applyPolish()}}
 function syncModel(){const k=st.preset;if(!mParts.has(k))return;
 $('mdlTxt').textContent=(k==='drums'?'Kick, snare, hi-hat, toms and crash found by the trained model.':'Notes found by the trained model.')+(engMode==='js'?' This device ran it in slower compatibility mode.':'');
 const lab=v=>{const n=Math.round(v*20);return n===0?'0':(n>0?'+'+n:'−'+(-n))};$('sensS').value=sens[k].s;$('sensF').value=sens[k].f;$('sensSV').textContent=lab(sens[k].s);$('sensFV').textContent=lab(sens[k].f);
@@ -875,7 +876,7 @@ ns.forEach((o,i)=>{const x=Math.max(0,Math.min(1,(db[i]-lo)/(hi-lo)));o.v=Math.r
 let polishOn=false,revSend=null;const polCache={},polInfo={};
 function polishedFor(k){const src=parts[k];if(!src)return[];const c=polCache[k];if(c&&c.src===src)return c.out;
 const r=k==='drums'?polishDrums(src):polishPitched(src,k);polCache[k]={src,out:r.out};polInfo[k]=r.info;return r.out}
-function applyPolish(keepTxt){const k=st.preset;notes=polishOn&&parts[k]?polishedFor(k):(parts[k]||notes||[]);if(k==='voice'&&vLine>=0)notes=notes.filter(o=>(o.line||0)===vLine);showLines();
+function applyPolish(keepTxt){const k=st.preset;notes=polishOn&&parts[k]?polishedFor(k):(parts[k]||notes||[]);if(k==='voice'&&vLine>=0)notes=notes.filter(o=>(o.line||0)===vLine);if(k==='guitar'&&gSel)notes=notes.filter(o=>o.g===gSel);showLines();showGLines();
 if(polishOn&&parts[k]){const i=polInfo[k]||{};$('polTxt').textContent='Polished: '+[i.removed?i.removed+' stray note'+(i.removed>1?'s':'')+' removed':'',i.added?i.added+' missed hit'+(i.added>1?'s':'')+' filled in':'',i.joined?'notes joined and held smoothly':'',i.flow?i.flow+' note'+(i.flow>1?'s':'')+' added in '+(i.rep+i.chord)+' gap'+(i.rep+i.chord>1?'s':'')+' by listening to the song (shown faded)':''].filter(Boolean).join(', ')+'. Note timing is unchanged.'}
 else $('polTxt').textContent='';lastT=au.currentTime||0;stats();if(SH.on){clearTimeout(SH.tm);SH.tm=setTimeout(shRender,150)}}
 $('pFill').addEventListener('change',()=>{for(const k in polCache)delete polCache[k];if(polishOn)applyPolish()});
@@ -1023,10 +1024,12 @@ const cost=(ls,le)=>{let v=0;for(let i=-W;i<W;i++){const e=x[le+i]-x[ls+i];v+=e*
 for(let i=0;i<info.notes.length;i++){const st=Math.round((i*info.slot+delay+info.onsets[i])*sr),ls=st+Math.round(info.loop[0]*sr),le0=st+Math.round(info.loop[1]*sr);
 let best=le0,bv=cost(ls,le0);if(le0+R+W<x.length)for(let c=le0-R;c<le0+R;c++){const v=cost(ls,c);if(v<bv){bv=v;best=c}}loops.push([ls/sr,best/sr])}}
 SP.buf[key]={b,info,delay,loops}}catch(e){}finally{delete SP.pend[key]}})()}
-function playSample(key,n,d,vel,kk){const S=SP.buf[key];if(!S)return false;const I=S.info,t=ctx.currentTime+TAT;
+let CRN=null;function crunchIn(){if(CRN&&CRN.context===ctx)return CRN;const ws=ctx.createWaveShaper(),c=new Float32Array(1024);for(let i=0;i<1024;i++){const x=i/511.5-1;c[i]=Math.tanh(3*x)/Math.tanh(3)}ws.curve=c;ws.oversample='2x';
+const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=5500;const g=ctx.createGain();g.gain.value=0.55;ws.connect(lp).connect(g).connect(master);CRN=ws;return ws}
+function playSample(key,n,d,vel,kk,dest){const S=SP.buf[key];if(!S)return false;const I=S.info,t=ctx.currentTime+TAT;
 let j=0;for(let i=1;i<I.notes.length;i++)if(Math.abs(I.notes[i]-n)<Math.abs(I.notes[j]-n))j=i;
 const rate=2**((n-I.notes[j])/12),st=j*I.slot+S.delay+I.onsets[j],src=ctx.createBufferSource(),gn=ctx.createGain();
-src.buffer=S.b;src.playbackRate.value=rate;src.connect(gn).connect(master);const TT=TUNE[kk||st.preset]||TUNE_DEF(''),a=0.75*Math.pow(vel/127,TT.vx);gn.gain.setValueAtTime(a,t);
+src.buffer=S.b;src.playbackRate.value=rate;src.connect(gn).connect(dest||master);const TT=TUNE[kk||st.preset]||TUNE_DEF(''),a=0.75*Math.pow(vel/127,TT.vx);gn.gain.setValueAtTime(a,t);
 const rel=I.loop?0.25:TT.rel;let stop=t+Math.max(d,0.08);
 if(I.loop){src.loop=true;const lp=S.loops[j];src.loopStart=lp?lp[0]:st+I.loop[0];src.loopEnd=lp?lp[1]:st+I.loop[1];
 src.start(t,st);gn.gain.setValueAtTime(a,stop);gn.gain.setTargetAtTime(0,stop,rel/3);src.stop(stop+rel*2);return true}
@@ -1048,11 +1051,44 @@ $('snd').addEventListener('change',e=>{kindSel[st.preset]=e.target.value;sndOpti
 // Round 5 (guitar training) is used for guitar only: the first time the guitar is shown, it runs on the song and its guitar notes replace round 4's.
 const MAN5={"offsets":[0,232,464,896,944,21680,21728,63200,63296,2164544,2164928,2607296,2607680,3050048,3050432,3492800,3493184,3935552,3935936,4378304,4378688,4821056,4821440,4959680,4960040,5219112,5219464,5228680],"dilations":[1,2,4,8,1,2],"total":5228704,"kinds":21,"kinds_pad":24},MODEL5_URL='nc_model_weights_v5_#.json',MODEL5_PARTS=4,MODEL5_BYTES=13943376;
 let MW5=null,g5For=null,g5Busy=false,lastX16=null;
+// Each guitar note gets its own sound: acoustic, clean electric, crunch (lightly driven) or distorted, from what the
+// guitar model hears at that moment (smoothed over the notes around it, so a part doesn't flicker between sounds).
+let G5K=null,gSel=null;const GT_LABEL={ac:'Acoustic',clean:'Clean electric',crunch:'Crunch electric',dist:'Distorted electric'},GT_ORD=['ac','clean','crunch','dist'];
+function guitarTones(ns){if(!G5K||!ns.length)return;const K=G5K,nk=K.nk,raw=[];let nyl=0,stl=0;
+ for(const o of ns){const a=Math.max(0,Math.floor(o.s*MFPS)),b=Math.min(K.T,Math.max(a+1,Math.ceil(Math.min(o.e,o.s+0.5)*MFPS)));let p=[0,0,0,0];
+  for(let f=a;f<b;f++){const q=f*nk;p[0]+=K.kinds[q+3];p[1]+=K.kinds[q+4];p[2]+=K.kinds[q+5];p[3]+=K.kinds[q+6]}raw.push(p.map(x=>x/(b-a)))}
+ const ord=ns.map((o,i)=>i).sort((x,y)=>ns[x].s-ns[y].s);
+ ord.forEach((i,j)=>{const o=ns[i];let sm=[0,0,0,0],w=0;for(let d=-30;d<=30;d++){const jj=j+d;if(jj<0||jj>=ord.length)continue;const q=ns[ord[jj]];const dt=Math.abs(q.s-o.s);if(dt>1.5)continue;const ww=1-dt/1.6;raw[ord[jj]].forEach((x,k)=>sm[k]+=x*ww);w+=ww}
+  sm=sm.map(x=>x/w);const ac=sm[0]+sm[1],el=sm[2]+sm[3];if(ac>0.3&&ac>el*1.5){o.g='ac';nyl+=sm[0];stl+=sm[1]}else{const r=sm[3]/(el+1e-9);o.g=sm[3]>0.45&&r>0.75?'dist':'clean'}});
+ // drive measured in the recording: only when the guitar plays on its own (in a band the other instruments change how 'flat'
+ // the sound is) and only where the song clearly has a cleaner and a dirtier guitar sound (two groups)
+ const othN=['piano','bass','lead'].reduce((a,k)=>a+(parts[k]||[]).length,0),drN=(parts.drums||[]).filter(d=>d.d!=='kick').length,alone=songType==='solo'||(songType!=='band'&&ns.length>=0.8*othN&&drN<0.2*ns.length);
+ if(alone){const dv=ns.map(o=>gDrive(o,ns)),sm=new Array(ns.length).fill(null);
+  ord.forEach((i,j)=>{let su=0,w=0;for(let d=-20;d<=20;d++){const jj=j+d;if(jj<0||jj>=ord.length)continue;const q=ord[jj],dt=Math.abs(ns[q].s-ns[i].s);if(dt>1.0||dv[q]==null)continue;const ww=1-dt/1.1;su+=dv[q]*ww;w+=ww}if(w)sm[i]=su/w});
+  const v=sm.filter(x=>x!=null);if(v.length>=20){let lo=Math.min(...v),hi=Math.max(...v);for(let it=0;it<15;it++){const A=v.filter(x=>Math.abs(x-lo)<=Math.abs(x-hi)),B=v.filter(x=>Math.abs(x-lo)>Math.abs(x-hi));if(!A.length||!B.length)break;lo=A.reduce((a,b)=>a+b)/A.length;hi=B.reduce((a,b)=>a+b)/B.length}
+   const A=v.filter(x=>Math.abs(x-lo)<=Math.abs(x-hi)),B=v.filter(x=>Math.abs(x-lo)>Math.abs(x-hi)),sd=a=>{const m=a.reduce((x,y)=>x+y,0)/a.length;return Math.sqrt(a.reduce((x,y)=>x+(y-m)**2,0)/a.length)},ps=Math.sqrt((sd(A)**2+sd(B)**2)/2)+1e-6;
+   if(A.length>=0.12*v.length&&B.length>=0.12*v.length&&hi-lo>0.1&&(hi-lo)/ps>2.5){ns.forEach((o,i)=>{if(sm[i]==null||o.g==='ac')return;const t=(sm[i]-lo)/(hi-lo);if(t>0.66)o.g='dist';else if(t>0.33&&o.g==='clean')o.g='crunch'})}}}
+ // a sound with only a handful of notes joins the closest one
+ const cnt={};for(const o of ns)cnt[o.g]=(cnt[o.g]||0)+1;const keep=GT_ORD.filter(g=>(cnt[g]||0)>=Math.max(8,0.04*ns.length));
+ if(keep.length)for(const o of ns)if(!keep.includes(o.g)){const i=GT_ORD.indexOf(o.g);o.g=keep.reduce((a,b)=>Math.abs(GT_ORD.indexOf(b)-i)<Math.abs(GT_ORD.indexOf(a)-i)?b:a)}
+ const acK=nyl>stl?3:4;for(const o of ns)o.kind=o.g==='ac'?acK:o.g==='dist'?6:5;
+ if(ctx)for(const kk of new Set(ns.map(o=>o.kind)))spLoad(kk);
+ if(gSel&&!ns.some(o=>o.g===gSel))gSel=null}
+// how distorted a guitar note sounds: spectral flatness from 1 to 5.8 kHz over the note's first quarter second (clean strings
+// make a peaky spectrum, drive fills it in). Moments right after a drum hit are skipped, since cymbals and snares are flat too.
+function gDrive(o,ns){if(!spec||!frames)return null;const bw=SR/N,b0=Math.round(1000/bw),b1=MAXB-1,fa=Math.max(0,Math.floor((o.s+0.02)*FPS)),fb=Math.min(frames,fa+Math.max(2,Math.round(0.25*FPS)));
+ const hits=(parts.drums||[]).filter(d=>d.d!=='kick'&&d.s>o.s-0.3&&d.s<o.s+0.3);let sum=0,c=0;
+ for(let f=fa;f<fb;f++){const t=f/FPS;if(hits.some(d=>t>=d.s-0.02&&t<d.s+0.15))continue;const r=f*MAXB;let lg=0,ar=0,n=0;
+  for(let b=b0;b<=b1;b++){const m=spec[r+b]+1e-9;lg+=Math.log(m);ar+=m;n++}if(ar/n<1e-6)continue;sum+=Math.exp(lg/n)/(ar/n);c++}return c?sum/c:null}
+function gGroups(){return GT_ORD.filter(g=>(parts.guitar||[]).some(o=>o.g===g))}
+function showGLines(){const el=$('glines');if(!el)return;const gs=gGroups(),on=st.preset==='guitar'&&(curView||st.preset)==='guitar'&&gs.length>1;el.hidden=!on;if(!on)return;
+ el.innerHTML=`<button type="button" data-g="" aria-pressed="${!gSel}">All guitars</button>`+gs.map(g=>`<button type="button" data-g="${g}" aria-pressed="${gSel===g}">${GT_LABEL[g]}</button>`).join('')}
 async function ensureGuitar5(){const M=modelOut;if(!M||g5For===M||g5Busy||!lastX16||MW5===false)return;g5Busy=true;const my=job;
 try{if(!MW5){busy('Loading the guitar model…',0);MW5=await loadWeights(MODEL5_URL,MODEL5_PARTS,MODEL5_BYTES,MAN5);if(!MW5){MW5=false;return}}if(my!==job)return;
 const r=await runModel(lastX16,my,MW5,MAN5,'Sharpening the guitar with the guitar model…');if(!r||my!==job||modelOut!==M||r.T!==M.T)return;
 for(let f=0;f<M.T;f++){const o=f*352+88;for(let p=0;p<88;p++){M.onset[o+p]=r.onset[o+p];M.frame[o+p]=r.frame[o+p]}}
 g5For=M;delete busyCache.guitar;
+if(r.kinds&&r.nk)G5K={kinds:r.kinds,nk:r.nk,T:r.T};
 if(r.kinds&&r.nk===KINDS.length){const nk=r.nk,sc=new Float64Array(nk);let tot=0;for(let t=0;t<r.T;t++){let w=0;const o=t*352+88;for(let p=0;p<88;p++)if(r.frame[o+p]>w)w=r.frame[o+p];if(w<0.3)continue;tot+=w;for(let q=0;q<nk;q++)sc[q]+=w*r.kinds[t*nk+q]}
 if(tot>=5){let b=-1;for(let q=0;q<nk;q++)if(KINDS[q][1]==='guitar'&&(b<0||sc[q]>sc[b]))b=q;kindAuto.guitar=b}}
 redecode('guitar');if(st.preset==='guitar'){sndOptions();setEq()}}finally{g5Busy=false;done()}}
@@ -1268,10 +1304,10 @@ function vNames(){const n=Math.max(1,vCount),ns=parts.voice||[],L=vLead(),avg=ne
 // one track per singer: the lead, then the others numbered from the highest usual voice down
 const out=[];let h=1;for(let q=0;q<n;q++){if(q===L){out[q]='Lead singer';continue}h++;out[q]='Singer '+h}return out}
 const SEP_K=['piano','guitar','bass','lead'],SEP_B={piano:4e-4,guitar:1e-4,bass:2e-4,lead:0},SEP_REL={piano:.12,guitar:.12,bass:.1,lead:.08};
-function sepSig(){let h=vCount,c=0;for(const k of SEP_K.concat('voice','drums'))for(const o of parts[k]||[]){c++;h=(h*31+Math.round(o.s*100)*7+(o.n||0)*13+(o.line||0)*5+Math.round((o.e||o.s)*100)+(o.d?o.d.charCodeAt(0):0))%1000000007}return c+':'+h}
-function sepKeyNow(){const k=st.preset;return k==='voice'?(vCount<2||vLine<0?'vall':'v'+vLine):k}
-function sepLabel(key){if(key==='rest')return'Everything else';if(key==='vall')return vCount>1?'All singers':'Lead singer';if(/^v\d+$/.test(key))return vNames()[+key.slice(1)];return PRE[key].label}
-function sepAllKeys(){const ks=SEP_K.filter(k=>(parts[k]||[]).length);if((parts.drums||[]).length)ks.push('drums');if((parts.voice||[]).length){if(vCount>1)for(let q=0;q<vCount;q++)ks.push('v'+q);ks.push('vall')}ks.push('rest');return ks}
+function sepSig(){let h=vCount,c=0;for(const k of SEP_K.concat('voice','drums'))for(const o of parts[k]||[]){c++;h=(h*31+Math.round(o.s*100)*7+(o.n||0)*13+(o.line||0)*5+Math.round((o.e||o.s)*100)+(o.d?o.d.charCodeAt(0):0)+(o.g?o.g.charCodeAt(1)*3:0))%1000000007}return c+':'+h}
+function sepKeyNow(){const k=st.preset;if(k==='guitar'&&gSel&&gGroups().length>1)return 'g_'+gSel;return k==='voice'?(vCount<2||vLine<0?'vall':'v'+vLine):k}
+function sepLabel(key){if(key==='rest')return'Everything else';if(key==='vall')return vCount>1?'All singers':'Lead singer';if(/^v\d+$/.test(key))return vNames()[+key.slice(1)];if(key.startsWith('g_'))return GT_LABEL[key.slice(2)]+' guitar';return PRE[key].label}
+function sepAllKeys(){const ks=SEP_K.filter(k=>(parts[k]||[]).length);if(gGroups().length>1)for(const g of gGroups())ks.push('g_'+g);if((parts.drums||[]).length)ks.push('drums');if((parts.voice||[]).length){if(vCount>1)for(let q=0;q<vCount;q++)ks.push('v'+q);ks.push('vall')}ks.push('rest');return ks}
 const VN=2048,VH=512,VNB=VN/2+1,vWin=new Float64Array(VN).map((_,i)=>Math.sqrt(0.5-0.5*Math.cos(2*Math.PI*i/VN)));
 const vRev=new Uint32Array(VN).map((_,i)=>{let r=0;for(let b=1,j=i;b<VN;b<<=1,j>>=1)r=(r<<1)|(j&1);return r}),vCos=new Float64Array(VN/2).map((_,k)=>Math.cos(2*Math.PI*k/VN)),vSin=new Float64Array(VN/2).map((_,k)=>Math.sin(2*Math.PI*k/VN));
 function vfft(re,im){for(let i=0;i<VN;i++){const j=vRev[i];if(j>i){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
@@ -1286,13 +1322,15 @@ const my=job,sr=VS.sr,L=Math.max(1,Math.ceil(Math.min(dur,origAB.duration)*sr)),
 const msg='Lifting '+what+' out of the recording…';busy(msg,0);
 let M,S;try{const oc=new OfflineAudioContext(2,L,sr),s=oc.createBufferSource();s.buffer=origAB;s.connect(oc.destination);s.start();const r=await oc.startRendering();
 const a=r.getChannelData(0),b=r.getChannelData(1);M=new Float32Array(L);S=new Float32Array(L);for(let i=0;i<L;i++){M[i]=(a[i]+b[i])*0.5;S[i]=(a[i]-b[i])*0.5}}catch(e){done();say('Couldn\'t prepare the recording for this.');return false}
-const SRC=[];for(const k of SEP_K){const ns=parts[k];if(ns&&ns.length)SRC.push({key:k,ns:ns.slice().sort((a,b)=>a.s-b.s),B:SEP_B[k],rel:SEP_REL[k],voc:false})}
+const SRC=[];for(const k of SEP_K){const ns=parts[k];if(!ns||!ns.length)continue;
+ const gs=k==='guitar'?gGroups():[];if(gs.length>1){for(const g of gs)SRC.push({key:'g_'+g,ns:ns.filter(o=>o.g===g).sort((a,b)=>a.s-b.s),B:g==='ac'?1.5e-4:1e-4,rel:SEP_REL.guitar,voc:false,gtr:true});continue}
+ SRC.push({key:k,ns:ns.slice().sort((a,b)=>a.s-b.s),B:SEP_B[k],rel:SEP_REL[k],voc:false})}
 const vn=parts.voice||[],nv=Math.max(1,vCount);{const li=SRC.find(x=>x.key==='lead');if(li&&vn.length){const byN={};for(const o of vn)(byN[o.n]=byN[o.n]||[]).push(o);
 li.ns=li.ns.filter(o=>{let ov=0;for(const d of [-12,0,12])for(const v of byN[o.n+d]||[])ov+=Math.max(0,Math.min(o.e,v.e)-Math.max(o.s,v.s));return ov<0.5*(o.e-o.s)});if(!li.ns.length)SRC.splice(SRC.indexOf(li),1)}}
 if(vn.length)for(let q=0;q<nv;q++)SRC.push({key:'v'+q,ns:vn.filter(o=>Math.min(nv-1,o.line||0)===q).sort((a,b)=>a.s-b.s),B:0,rel:.08,voc:true});
 for(const sc of SRC){sc.nx=0;sc.act=[];sc.W=new Float64Array(VNB);for(const o of sc.ns)o._pc=undefined}
 const hits=(parts.drums||[]).slice().sort((a,b)=>a.s-b.s),df=sr/VN,shp={};for(const d in SEP_DR)shp[d]=new Float64Array(VNB).map((_,k)=>SEP_DR[d][1](k*df));
-const T=targets.map(k=>k==='rest'?{t:'rest'}:k==='vall'?{t:'vall'}:k==='drums'?{t:'drums'}:{t:'src',i:SRC.findIndex(s=>s.key===k)});
+const T=targets.map(k=>k==='rest'?{t:'rest'}:k==='vall'?{t:'vall'}:k==='drums'?{t:'drums'}:(k==='guitar'&&SRC.some(s=>s.gtr))?{t:'gsum'}:{t:'src',i:SRC.findIndex(s=>s.key===k)});
 const nT=T.length,out=[],acc=[];for(let q=0;q<nT;q++){out.push(new Int16Array(L));acc.push(new Float32Array(VN))}
 const R=9,DL=4,ring=[];for(let i=0;i<R;i++)ring.push({Mr:new Float64Array(VNB),Mi:new Float64Array(VNB),mag:new Float64Array(VNB),cf:new Float64Array(VNB)});
 const re=new Float64Array(VN),im=new Float64Array(VN),D=new Float64Array(VNB),dg=new Float64Array(VNB),tmp=new Float64Array(13),tm9=new Float64Array(R),Yr=[],Yi=[];for(let q=0;q<nT+1;q++){Yr.push(new Float64Array(VNB));Yi.push(new Float64Array(VNB))}
@@ -1328,7 +1366,7 @@ if(hAct.length){dg.fill(0);let any=0;for(const o of hAct){const P=SEP_DR[o.d]||S
 if(any)for(let k=0;k<VNB;k++){if(dg[k]<0.02)continue;for(let r=0;r<R;r++)tm9[r]=ring[r].mag[k];const H=med(tm9,R);let n=0;for(let j=k-6;j<=k+6;j++)tmp[n++]=j>=0&&j<VNB?mag[j]:0;const P=med(tmp,13);
 D[k]=dg[k]*Math.max(0.3,P*P/(P*P+H*H+1e-12))}}}
 for(let k=0;k<VNB;k++){let tot=D[k];for(const sc of SRC)tot+=sc.W[k];const s=tot>1?1/tot:1,mr=cur.Mr[k],mm=cur.Mi[k];
-for(let q=0;q<nT;q++){const x=T[q];let m;if(x.t==='src')m=x.i<0?0:SRC[x.i].W[k]*s;else if(x.t==='drums')m=D[k]*s;else if(x.t==='rest')m=1-Math.min(1,tot);else{m=0;for(const sc of SRC)if(sc.voc)m+=sc.W[k];m*=s}
+for(let q=0;q<nT;q++){const x=T[q];let m;if(x.t==='src')m=x.i<0?0:SRC[x.i].W[k]*s;else if(x.t==='drums')m=D[k]*s;else if(x.t==='rest')m=1-Math.min(1,tot);else if(x.t==='gsum'){m=0;for(const sc of SRC)if(sc.gtr)m+=sc.W[k];m*=s}else{m=0;for(const sc of SRC)if(sc.voc)m+=sc.W[k];m*=s}
 Yr[q][k]=mr*m;Yi[q][k]=mm*m}}
 for(let q=0;q<nT;q+=2){const a=q,b=q+1<nT?q+1:-1;
 for(let k=0;k<VNB;k++){const ar=Yr[a][k],ai=Yi[a][k],br=b<0?0:Yr[b][k],bi=b<0?0:Yi[b][k];re[k]=ar-bi;im[k]=-(ai+br);if(k>0&&k<VN/2){re[VN-k]=ar+bi;im[VN-k]=-(-ai+br)}}
@@ -1349,7 +1387,7 @@ au.addEventListener('loadedmetadata',()=>{try{au.currentTime=Math.min(t,au.durat
 function vBar(){const el=$('vsnd');if(!el)return;const k=st.preset,on=k===(curView||k)&&(parts[k]||[]).length>0&&!!origAB;el.hidden=!on;if(!on)return;
 const nm=k==='voice'?'voice':k==='lead'?'strings, wind & synth':PRE[k].label.toLowerCase();
 el.querySelectorAll('[data-m]').forEach(b=>{b.setAttribute('aria-pressed',(b.dataset.m==='1')===VS.on);if(b.dataset.m==='1')b.textContent='Hear: original '+nm});
-const key=sepKeyNow(),who=k==='voice'?(vCount<2?'the lead singer':vLine<0?'all the singers':vNames()[vLine].toLowerCase()):'the '+nm;
+const key=sepKeyNow(),who=k==='guitar'&&gSel&&gGroups().length>1?'the '+GT_LABEL[gSel].toLowerCase()+' guitar':k==='voice'?(vCount<2?'the lead singer':vLine<0?'all the singers':vNames()[vLine].toLowerCase()):'the '+nm;
 $('vsTxt').textContent=VS.on?'Playing '+who+' from the original recording, on its own.':''}
 function vStale(){if(!VS.on||!VS.tr||sepSig()===VS.sig)return;clearTimeout(VS.tm);VS.tm=setTimeout(async()=>{if(await vSeparate())vRoute(true)},800)}
 function vReset(){VS.on=false;VS.tr=null;VS.sig='';VS.cur=null}
@@ -1364,9 +1402,10 @@ async function vDownload(){const ks=sepAllKeys();if(!await sepEnsure(ks))return;
 const stem=(base.replace(/[^\p{L}\p{N} _-]/gu,'').trim()||'recording'),fs=ks.map(k=>({name:stem+' - '+sepLabel(k).replace(/[()&,]/g,'').replace(/\s+/g,' ').trim()+'.wav',blob:VS.tr[k]}));
 const z=await blobZip(fs);done();let data=z;try{if(dl)data=new Uint8Array(await z.arrayBuffer())}catch(e){}await save(stem+' separated tracks.zip',data)}
 
+$('glines').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;gSel=b.dataset.g||null;applyPolish();stats();lastT=au.currentTime||0});
 $('vsnd').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='vDl'){vDownload();return}
 const on=b.dataset.m==='1';ensureCtx();if(on&&!await vSeparate()){vBar();return}VS.on=on;vRoute(true);vBar()});
-window.__vs={get VS(){return VS},vprints(){const ns=parts.voice||[];return ns.map(o=>({n:o.n,s:o.s,e:o.e,line:o.line,vp:voicePrint(o,ns)}))},polish(k){delete polCache[k];return polishedFor(k)},setPart(k,ns){parts[k]=ns},info2:k=>polInfo[k],tempo:()=>shTempo(),vNames,vSeparate,sepEnsure,sepAllKeys,info:()=>({n:(parts.voice||[]).length,lines:vCount,names:vNames(),bar:!$('vsnd').hidden,cur:VS.cur,muted:au.muted,txt:$('vsTxt').textContent}),setVoice(ns,c){parts.voice=ns;vCount=c;if(st.preset==='voice'){notes=ns;applyPolish()}}};
+window.__vs={get VS(){return VS},gdrive(){const ns=parts.guitar||[];return ns.map(o=>({s:o.s,d:gDrive(o,ns)}))},g5k(a,b){if(!G5K)return null;const K=G5K,m=new Array(K.nk).fill(0);let c=0;for(let f=Math.floor(a*MFPS);f<Math.min(K.T,b*MFPS);f++){for(let q=0;q<K.nk;q++)m[q]+=K.kinds[f*K.nk+q];c++}return m.map(x=>+(x/Math.max(1,c)).toFixed(3))},vprints(){const ns=parts.voice||[];return ns.map(o=>({n:o.n,s:o.s,e:o.e,line:o.line,vp:voicePrint(o,ns)}))},polish(k){delete polCache[k];return polishedFor(k)},setPart(k,ns){parts[k]=ns},info2:k=>polInfo[k],tempo:()=>shTempo(),vNames,vSeparate,sepEnsure,sepAllKeys,info:()=>({n:(parts.voice||[]).length,lines:vCount,names:vNames(),bar:!$('vsnd').hidden,cur:VS.cur,muted:au.muted,txt:$('vsTxt').textContent}),setVoice(ns,c){parts.voice=ns;vCount=c;if(st.preset==='voice'){notes=ns;applyPolish()}}};
 function voiceDup(t0,L){const v=(parts.voice||[]).filter(o=>o.s>=t0&&o.s<t0+L);if(!v.length)return 1;const o=[];for(const k of mParts)if(k!=='drums')for(const n of parts[k]||[])if(n.s>=t0-0.1&&n.s<t0+L+0.1)o.push(n);
 let d=0;for(const n of v)if(o.some(m=>Math.abs(m.s-n.s)<0.06&&(m.n-n.n)%12===0))d++;return d/v.length}
 window.nc={_parts:()=>parts,render:ncRenderParts,state:ncState,set:ncSet,notes:ncNotes,ready:()=>$('ov').hidden&&!!modelOut};
@@ -1374,9 +1413,9 @@ function env(g,t,a,att,dec,sus,rel){g.gain.setValueAtTime(0,t);g.gain.linearRamp
 function osc(type,f,t,stop,dest,gain=1){const o=ctx.createOscillator(),g=ctx.createGain();o.type=type;o.frequency.value=f;g.gain.value=gain;o.connect(g).connect(dest);o.start(t);o.stop(stop);return o}
 let nbuf=null;function noise(t,dur,dest,type,freq,q){if(!nbuf){nbuf=ctx.createBuffer(1,ctx.sampleRate,ctx.sampleRate);const d=nbuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
 const src=ctx.createBufferSource(),fl=ctx.createBiquadFilter();src.buffer=nbuf;fl.type=type;fl.frequency.value=freq;fl.Q.value=q||0.7;src.connect(fl).connect(dest);src.start(t);src.stop(t+dur)}
-function voice(n,d,vel,kk){kk=kk||st.preset;
+function voice(n,d,vel,kk,o){kk=kk||st.preset;
 if(!ctx||+$('syn').value<=0)return;
-{const key=kindFor(kk);if(key!=null){if(playSample(key,n,d,vel,kk))return;spLoad(key)}}
+{const own=o&&o.kind!=null&&kk==='guitar'&&(!kindSel.guitar||kindSel.guitar==='auto'),key=own?o.kind:kindFor(kk);if(key!=null){if(playSample(key,n,d,vel,kk,own&&o.g==='crunch'?crunchIn():null))return;spLoad(key)}}
 const k=kk,t=ctx.currentTime+TAT,f=440*2**((n-69)/12),a=vel/127*0.22,g=ctx.createGain();g.connect(master);const rel=t+Math.max(d,.08),end=rel+.6;
 if(k==='guitar'){const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.setValueAtTime(f*8,t);lp.frequency.setTargetAtTime(f*2,t,0.25);lp.connect(g);osc('sawtooth',f,t,end,lp,0.6);osc('triangle',f,t,end,lp,0.6);env(g,t,a*1.1,.004,.5,.25,rel)}
 else if(k==='bass'){osc('sine',f,t,end,g);osc('triangle',f*2,t,end,g,0.25);env(g,t,a*1.6,.008,.4,.5,rel)}
@@ -1420,8 +1459,8 @@ let t=au.currentTime||0;
 if(loopB!=null&&!au.paused&&t>=loopB){t=loopA!=null?loopA:0;au.currentTime=t;lastT=t}
 if(!au.paused&&VS.cur==null){if(t<lastT-0.05||t-lastT>0.5)lastT=t;else{const r=au.playbackRate||1;
 if(allParts){for(const k of Object.keys(parts)){const ns=parts[k];if(!ns||!ns.length||allSkip.has(k))continue;let a=0,b=ns.length;while(a<b){const m=(a+b)>>1;if(ns[m].s<=lastT)a=m+1;else b=m}
-for(let i=a;i<ns.length&&ns[i].s<=t;i++){const o=ns[i];if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,k)}}}
-else for(let i=firstAfter(lastT);i<notes.length&&notes[i].s<=t;i++){const o=notes[i];if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v)}lastT=t}}else lastT=t;
+for(let i=a;i<ns.length&&ns[i].s<=t;i++){const o=ns[i];if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,k,o)}}}
+else for(let i=firstAfter(lastT);i<notes.length&&notes[i].s<=t;i++){const o=notes[i];if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,undefined,o)}lastT=t}}else lastT=t;
 $('time').textContent=fmt(t)+' / '+fmt(dur);if(document.activeElement!==$('seek'))$('seek').value=t;
 if(!W)return;
 g.setTransform(dpr,0,0,dpr,0,0);
