@@ -59,6 +59,7 @@ input[type=range]{accent-color:var(--acc);height:44px}
 <p>Load a recording, then switch between piano, guitar, bass, strings, voice and drums to follow each part.</p>
 </header>
 <nav class="views" id="chips" aria-label="Instrument to show"></nav>
+<nav class="views" id="vlines" aria-label="Vocal harmony line" hidden></nav>
 <section id="stage" aria-label="Falling notes on a piano keyboard">
 <canvas id="cv"></canvas>
 <div id="ov"><div><p id="ovTxt">Building the demo tune…</p><div class="bar"><i id="ovBar"></i></div></div></div>
@@ -138,6 +139,7 @@ label.row em{font-style:normal;color:var(--mute);font-weight:400}
 </div>
 <div class="mdl" hidden>
 <p id="mdlTxt"></p>
+<label class="row"><span>Song type <em id="stypeV"></em></span><select id="stype"><option value="auto">Automatic</option><option value="solo">One instrument (lighter filters)</option><option value="group">Small group</option><option value="band">Full band (stronger filters)</option></select></label>
 <label class="row"><span>Sensitivity in slow parts <em id="sensSV"></em></span><input id="sensS" type="range" min="-0.4" max="0.4" step="0.05" value="-0.15"></label>
 <label class="row"><span>Sensitivity in busy parts <em id="sensFV"></em></span><input id="sensF" type="range" min="-0.4" max="0.4" step="0.05" value="0.2"></label>
 <p>The app blends between the two as the music gets busier or calmer. Stray notes in calm passages? Lower the first. Missing notes in fast runs? Raise the second.</p>
@@ -307,11 +309,25 @@ p2=p1;p1=s0;c2=c1;c1=v}
 if(on>=0)close(on,last)}
 out.sort((a,b)=>a.s-b.s||a.n-b.n);raw=out;notes=cleanup(out);finishPart();
 }
-function finishPart(){const k=st.preset;if(PRE[k].tun)assignFrets(notes,PRE[k].tun);parts[k]=notes;rawParts[k]=raw;applyPolish()}
+function voiceLines(ns,maxL){const L=[];let i=0;
+while(i<ns.length){let j=i;while(j<ns.length&&ns[j].s-ns[i].s<0.05)j++;const grp=ns.slice(i,j).sort((a,b)=>b.n-a.n),used=new Set();
+for(const o of grp){let pick=-1,best=1e9;for(let q=0;q<L.length;q++){if(used.has(q)||L[q].e>o.s+0.06)continue;const c=Math.abs(L[q].p-o.n);if(c<best){best=c;pick=q}}
+if(pick<0&&L.length<maxL){L.push({p:o.n,e:o.e,sum:0,c:0});pick=L.length-1}
+if(pick<0){for(let q=0;q<L.length;q++){if(used.has(q))continue;const c=Math.abs(L[q].p-o.n);if(c<best){best=c;pick=q}}}if(pick<0)pick=0;
+used.add(pick);o.line=pick;Object.assign(L[pick],{p:o.n,e:Math.max(o.e,o.s+0.05)});L[pick].sum+=o.n;L[pick].c++}i=j}
+// number the lines from the top down, and fold tiny ones (a handful of stray notes) into the nearest line
+const ord=L.map((l,q)=>({q,avg:l.c?l.sum/l.c:0,c:l.c})).sort((a,b)=>b.avg-a.avg),keep=ord.filter(x=>x.c>=Math.max(4,0.08*ns.length)),map={};
+for(const x of ord){const t=keep.length?keep.reduce((a,b)=>Math.abs(b.avg-x.avg)<Math.abs(a.avg-x.avg)?b:a):x;map[x.q]=Math.max(0,keep.indexOf(t))}
+for(const o of ns)o.line=map[o.line]||0;return keep.length||1}
+let vLine=-1,vCount=1;
+function showLines(){const el=$('vlines');if(!el)return;const on=st.preset==='voice'&&vCount>1;el.hidden=!on;if(!on)return;
+el.innerHTML=`<button type="button" data-l="-1" aria-pressed="${vLine<0}">All voices</button>`+Array.from({length:vCount},(_,q)=>`<button type="button" data-l="${q}" aria-pressed="${vLine===q}">Voice ${q+1}${q===0?' (top)':q===vCount-1?' (lowest)':''}</button>`).join('')}
+function finishPart(){const k=st.preset;if(PRE[k].tun)assignFrets(notes,PRE[k].tun);if(k==='voice'){vCount=(st.poly||1)>1?voiceLines(notes,Math.min(4,st.poly)):1;if(vCount<2)for(const o of notes)o.line=0;if(vLine>=vCount)vLine=-1}parts[k]=notes;rawParts[k]=raw;applyPolish()}
 async function run(x,x16){
 const my=++job;dur=x.length/SR;const view=st.preset;
 for(const k in parts)delete parts[k];modelOut=null;mParts.clear();arraysFor=null;
 const M=x16?await runModel(x16,my):null;if(my!==job)return;
+songTypeAuto=M?classifySong(M):'group';songType=typeOverride==='auto'?songTypeAuto:typeOverride;applyTuning(songKey,songType);showType();
 if(!await stft(x,my))return;
 for(const k of M?['voice']:PITCHED){Object.assign(st,cfg[k],{preset:k});scanLabel=PRE[k].label;if(!await detect(my))return;arraysFor=k;track()}
 scanLabel='';
@@ -498,10 +514,29 @@ const TUNE_DEF=k=>k==='piano'?{lo:4,mid:-4,hi:4,rel:.4,ft:.25,vx:1.6}:{lo:0,mid:
 // settings found by the phone app's auto tune-up: per song, and learned defaults for new songs
 const TS={get(){try{return JSON.parse(localStorage.getItem('nc_tune')||'{}')}catch(e){return{}}},put(v){try{localStorage.setItem('nc_tune',JSON.stringify(v))}catch(e){}}};
 let songKey='';
-function applyTuning(key){const d=TS.get(),own=(d.songs||{})[key]||{},def=d.defaults||{};
-for(const k of Object.keys(TUNE)){const x=own[k]||def[k];if(sens[k])sens[k]=x&&x.sens?{...x.sens}:{...SENS_DEF};TUNE[k]=Object.assign(TUNE_DEF(k),x&&x.tune||{});
+// Filters by song type: busy band songs get stronger filters, a single instrument lighter ones.
+// add: sensitivity added everywhere; minNote: weak notes shorter than this (s) are dropped;
+// merge: a weaker repeat of the same note within this time (s) of the last one is treated as the same note; drumGap: fastest repeat of one drum (s).
+const TYPE_DEF={solo:{add:0,minNote:0.065,merge:0.07,drumGap:0.05},group:{add:0,minNote:0.065,merge:0.07,drumGap:0.07},band:{add:-0.03,minNote:0.065,merge:0.09,drumGap:0.08}};
+const TYPE_LABEL={solo:'One instrument',group:'Small group',band:'Full band'};
+let songType='group',songTypeAuto='group',typeOverride='auto',FILT={...TYPE_DEF.group},COLAB=null;
+fetch('tuning.json',{cache:'no-cache'}).then(r=>r.ok?r.json():null).then(j=>{if(j&&j.types)COLAB=j}).catch(()=>{});
+// what kind of song this is, from how many parts the trained model clearly hears
+function classifySong(M){const T=M.T,mins=Math.max(0.25,T/MFPS/60),act=[];
+for(let fi=0;fi<4;fi++){let c=0;for(let p=0;p<88;p++){const ch=fi*88+p;for(let f=1;f<T-1;f++){const v=M.onset[f*352+ch];if(v>0.5&&v>=M.onset[(f-1)*352+ch]&&v>M.onset[(f+1)*352+ch])c++}}act.push(c/mins)}
+let dc=0;for(let c=0;c<3;c++)for(let f=1;f<T-1;f++){const v=M.drums[f*5+c];if(v>0.5&&v>=M.drums[(f-1)*5+c]&&v>M.drums[(f+1)*5+c])dc++}
+const A=act.filter(r=>r>=15).length,drums=dc/mins>=40;
+return A<=1&&!drums?'solo':(drums&&A>=2)||A>=4?'band':'group'}
+// settings in order of preference: this song's own (from a tune-up), learned for this song type on the phone, from the Colab tuning file, built in
+function applyTuning(key,type){type=type||songType;const d=TS.get(),own0=(d.songs||{})[key],own=own0?(own0.parts||own0):null,
+learned=((d.types||{})[type])||{},cb=(COLAB&&COLAB.types&&COLAB.types[type])||{};
+FILT={...TYPE_DEF[type],...(cb.filt||{}),...(learned.filt||{}),...(own0&&own0.filt||{})};
+for(const k of Object.keys(TUNE)){const x=(own&&own[k])||(learned.parts||{})[k]||(cb.parts||{})[k];if(sens[k])sens[k]=x&&x.sens?{...x.sens}:{...SENS_DEF};TUNE[k]=Object.assign(TUNE_DEF(k),x&&x.tune||{});
 if(k==='voice'&&typeof cfg!=='undefined'&&cfg.voice)Object.assign(cfg.voice,{poly:PRE.voice.poly,thr:0.22,minMs:80},x&&x.det||{})}
-for(const k in busyCache)delete busyCache[k];return !!(d.songs||{})[key]}
+for(const k in busyCache)delete busyCache[k];return !!own0}
+function antiTwitch(out,k){const F=FILT,mn=k==='guitar'?0:F.minNote,by={},res=[];for(const o of out)(by[o.n]=by[o.n]||[]).push(o);
+for(const n in by){let prev=null;for(const o of by[n]){if(prev&&F.merge&&o.s-prev.s<F.merge&&o.v<prev.v+8){prev.e=Math.max(prev.e,o.e);continue}res.push(o);prev=o}}
+return res.filter(o=>!mn||o.e-o.s>=mn||o.v>=100).sort((a,b)=>a.s-b.s||a.n-b.n)}
 snapM={piano:false,guitar:false,bass:false,lead:false,drums:false},mParts=new Set();
 let modelOut=null,MW=null,engMode='',mInfo={};
 async function getModel(){
@@ -533,17 +568,17 @@ else{const fi=MFAM.indexOf(k);for(let f=1;f<T-1;f++){const o=f*352+fi*88;for(let
 const W=Math.round(1.5*MFPS),rate=new Float32Array(T);let acc=0;for(let f=0;f<T+W;f++){if(f<T)acc+=cnt[f];if(f-2*W-1>=0)acc-=cnt[f-2*W-1];const c=f-W;if(c>=0&&c<T)rate[c]=acc/(2*W+1)*MFPS}
 const act=[...rate].filter(x=>x>0).sort((a,b)=>a-b),lo=act[Math.floor(act.length*0.25)]||0,hi=act[Math.floor(act.length*0.85)]||1,b=new Float32Array(T);
 for(let f=0;f<T;f++)b[f]=hi>lo?Math.max(0,Math.min(1,(rate[f]-lo)/(hi-lo))):0.5;busyCache[k]={M,b};return b}
-function thAt(base,k){const S=sens[k],b=busyness(k);return f=>clampTh(base-(S.s+(S.f-S.s)*b[f]))}
+function thAt(base,k){const S=sens[k],b=busyness(k),ad=FILT.add||0;return f=>clampTh(base-(S.s+(S.f-S.s)*b[f])-ad)}
 function decodeFam(k){const M=modelOut,T=M.T,fi=MFAM.indexOf(k),thf=thAt(MTH[k],k),out=[];
 for(let p=0;p<88;p++){const c=fi*88+p;let prev=null,pf=-9;
 for(let f=0;f<T;f++){const v=M.onset[f*352+c];if(v<=thf(f))continue;const a=f?M.onset[(f-1)*352+c]:v,b=f<T-1?M.onset[(f+1)*352+c]:v;if(v<a||v<b||f-pf<2)continue;
 const ft=(TUNE[k]||TUNE_DEF(k)).ft;let e=f+1;while(e<T&&M.frame[e*352+c]>ft)e++;
 if(prev&&prev.e>f/MFPS)prev.e=Math.max(prev.s+0.03,f/MFPS);
 prev={n:21+p,s:f/MFPS,e:Math.max(e,f+2)/MFPS,v:Math.min(127,Math.round(35+92*v))};out.push(prev);pf=f}}
-return out.sort((a,b)=>a.s-b.s||a.n-b.n)}
+return antiTwitch(out,k)}
 function decodeDrums(){const M=modelOut,T=M.T,out=[];
-const thd=DTH.map(d=>thAt(d,'drums'));for(let c=0;c<5;c++){let pf=-9;
-for(let f=0;f<T;f++){const v=M.drums[f*5+c];if(v<=thd[c](f))continue;const a=f?M.drums[(f-1)*5+c]:v,b=f<T-1?M.drums[(f+1)*5+c]:v;if(v<a||v<b||f-pf<2)continue;
+const thd=DTH.map(d=>thAt(d,'drums')),gap=Math.max(2,Math.round((FILT.drumGap||0)*MFPS));for(let c=0;c<5;c++){let pf=-9;
+for(let f=0;f<T;f++){const v=M.drums[f*5+c];if(v<=thd[c](f))continue;const a=f?M.drums[(f-1)*5+c]:v,b=f<T-1?M.drums[(f+1)*5+c]:v;if(v<a||v<b||f-pf<gap)continue;
 out.push({d:DORD[c],s:f/MFPS,e:f/MFPS+0.12,v:Math.min(127,Math.round(40+87*v))});pf=f}}
 return out.sort((a,b)=>a.s-b.s)}
 function redecode(k){if(!modelOut)return;let ns=k==='drums'?decodeDrums():decodeFam(k);
@@ -558,6 +593,10 @@ function syncModel(){const k=st.preset;if(!mParts.has(k))return;
 $('mdlTxt').textContent=(k==='drums'?'Kick, snare, hi-hat, toms and crash found by the trained model.':'Notes found by the trained model.')+(engMode==='js'?' This device ran it in slower compatibility mode.':'');
 const lab=v=>{const n=Math.round(v*20);return n===0?'0':(n>0?'+'+n:'−'+(-n))};$('sensS').value=sens[k].s;$('sensF').value=sens[k].f;$('sensSV').textContent=lab(sens[k].s);$('sensFV').textContent=lab(sens[k].f);
 $('mSnap').checked=snapM[k];$('mFix').textContent=mInfo[k]||''}
+function showType(){const e=$('stypeV');if(e)e.textContent=(typeOverride==='auto'?'Detected: ':'Set to: ')+TYPE_LABEL[songType]}
+async function reVoice(){if(!parts.voice||!spec)return;const k0=st.preset;setView('voice');Object.assign(st,cfg.voice);arraysFor=null;if(await ensureArrays()){track();done()}if(k0!=='voice')setView(k0)}
+$('stype').addEventListener('change',async e=>{typeOverride=e.target.value;songType=typeOverride==='auto'?songTypeAuto:typeOverride;showType();if(!modelOut)return;
+applyTuning(songKey,songType);for(const k of mParts)redecode(k);syncModel();await reVoice()});
 for(const[id,key]of[['sensS','s'],['sensF','f']])$(id).addEventListener('input',e=>{const k=st.preset;if(!mParts.has(k))return;sens[k][key]=+e.target.value;syncModel();later(()=>redecode(k))});
 $('mSnap').addEventListener('change',e=>{const k=st.preset;if(!mParts.has(k))return;snapM[k]=e.target.checked;redecode(k)});
 /* ---------- drums ---------- */
@@ -638,7 +677,7 @@ if(best){o.str=best.s;o.fret=best.f;usedS.add(best.s);const p=lastOn[best.s];if(
 const fr=grp.filter(o=>o.fret>0).map(o=>o.fret);if(fr.length)pos=0.6*pos+0.4*fr.reduce((a,b)=>a+b)/fr.length;i=j}}
 function setView(k){curView=k;st.preset=k;setEq();if(cfg[k])Object.assign(st,cfg[k]);notes=parts[k]||[];raw=rawParts[k]||[];applyPolish(true);
 const dr=k==='drums',md=mParts.has(k);document.querySelectorAll('.pitched').forEach(el=>el.hidden=dr||md);document.querySelector('.mdl').hidden=!md;$('drumNote').hidden=!dr||md;syncModel();sndOptions();$('split').closest('label').hidden=PRE[k].view!=='keys';
-lastT=au.currentTime||0;syncCtl();stats()}
+lastT=au.currentTime||0;syncCtl();stats();showLines()}
 /* ---------- UI state ---------- */
 function stats(){
 $('sN').textContent=notes.length;$('sNl').textContent=st.preset==='drums'?'hits':'notes';
@@ -658,6 +697,7 @@ $('synV').textContent=Math.round($('syn').value*100)+'%';$('orgV').textContent=+
 $('chips').innerHTML=Object.entries(PRE).map(([k,p])=>`<button type="button" data-k="${k}" aria-pressed="false">${p.label}</button>`).join('');
 let dt;const later=f=>{clearTimeout(dt);dt=setTimeout(f,250)};
 $('chips').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;setView(b.dataset.k)});
+$('vlines').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;vLine=+b.dataset.l;applyPolish();stats();lastT=au.currentTime||0});
 const saveCfg=()=>{if(cfg[st.preset])Object.assign(cfg[st.preset],{poly:st.poly,thr:st.thr,minMs:st.minMs})};
 $('poly').addEventListener('input',e=>{st.poly=+e.target.value;saveCfg();syncCtl();later(redetect)});
 $('thr').addEventListener('input',e=>{st.thr=+e.target.value;saveCfg();syncCtl();later(async()=>{if(await ensureArrays()){track();done()}})});
@@ -686,7 +726,7 @@ const oc=new OfflineAudioContext(1,Math.max(1,Math.ceil(d*SR)),SR),src=oc.create
 src.buffer=ab;src.connect(oc.destination);src.start();
 const r=await oc.startRendering();if(my!==job)return;
 const x16=await to16k(ab,d);if(my!==job)return;
-base=file.name.replace(/\.[^.]+$/,'');songKey=file.name+'|'+file.size;applyTuning(songKey);
+base=file.name.replace(/\.[^.]+$/,'');songKey=file.name+'|'+file.size;
 $('fname').textContent='Now showing: '+file.name+(ab.duration>480?' (first 8 minutes)':'');
 setSrc(file);job--;await run(r.getChannelData(0),x16);
 }catch(e){busy('That file couldn\'t be read as audio. Try MP3, WAV, M4A or MP4.',0)}
@@ -753,7 +793,7 @@ ns.forEach((o,i)=>{const x=Math.max(0,Math.min(1,(db[i]-lo)/(hi-lo)));o.v=Math.r
 let polishOn=false,revSend=null;const polCache={},polInfo={};
 function polishedFor(k){const src=parts[k];if(!src)return[];const c=polCache[k];if(c&&c.src===src)return c.out;
 const r=k==='drums'?polishDrums(src):polishPitched(src,k);polCache[k]={src,out:r.out};polInfo[k]=r.info;return r.out}
-function applyPolish(keepTxt){const k=st.preset;notes=polishOn&&parts[k]?polishedFor(k):(parts[k]||notes||[]);
+function applyPolish(keepTxt){const k=st.preset;notes=polishOn&&parts[k]?polishedFor(k):(parts[k]||notes||[]);if(k==='voice'&&vLine>=0)notes=notes.filter(o=>(o.line||0)===vLine);showLines();
 if(polishOn&&parts[k]){const i=polInfo[k]||{};$('polTxt').textContent='Polished: '+[i.removed?i.removed+' stray note'+(i.removed>1?'s':'')+' removed':'',i.added?i.added+' missed hit'+(i.added>1?'s':'')+' filled in':'',i.joined?'notes joined and held smoothly':''].filter(Boolean).join(', ')+'. Note timing is unchanged.'}
 else $('polTxt').textContent='';lastT=au.currentTime||0;stats()}
 $('polBtn').addEventListener('click',()=>{polishOn=!polishOn;const b=$('polBtn');b.textContent='Polished: '+(polishOn?'on':'off');b.setAttribute('aria-pressed',polishOn);
@@ -833,7 +873,7 @@ const cost=(ls,le)=>{let v=0;for(let i=-W;i<W;i++){const e=x[le+i]-x[ls+i];v+=e*
 for(let i=0;i<info.notes.length;i++){const st=Math.round((i*info.slot+delay+info.onsets[i])*sr),ls=st+Math.round(info.loop[0]*sr),le0=st+Math.round(info.loop[1]*sr);
 let best=le0,bv=cost(ls,le0);if(le0+R+W<x.length)for(let c=le0-R;c<le0+R;c++){const v=cost(ls,c);if(v<bv){bv=v;best=c}}loops.push([ls/sr,best/sr])}}
 SP.buf[key]={b,info,delay,loops}}catch(e){}finally{delete SP.pend[key]}})()}
-function playSample(key,n,d,vel,kk){const S=SP.buf[key];if(!S)return false;const I=S.info,t=ctx.currentTime;
+function playSample(key,n,d,vel,kk){const S=SP.buf[key];if(!S)return false;const I=S.info,t=ctx.currentTime+TAT;
 let j=0;for(let i=1;i<I.notes.length;i++)if(Math.abs(I.notes[i]-n)<Math.abs(I.notes[j]-n))j=i;
 const rate=2**((n-I.notes[j])/12),st=j*I.slot+S.delay+I.onsets[j],src=ctx.createBufferSource(),gn=ctx.createGain();
 src.buffer=S.b;src.playbackRate.value=rate;src.connect(gn).connect(master);const TT=TUNE[kk||st.preset]||TUNE_DEF(''),a=0.75*Math.pow(vel/127,TT.vx);gn.gain.setValueAtTime(a,t);
@@ -841,7 +881,7 @@ const rel=I.loop?0.25:TT.rel;let stop=t+Math.max(d,0.08);
 if(I.loop){src.loop=true;const lp=S.loops[j];src.loopStart=lp?lp[0]:st+I.loop[0];src.loopEnd=lp?lp[1]:st+I.loop[1]}else stop=Math.min(stop,t+(I.slot-I.onsets[j]-0.1)/rate);
 src.start(t,st);gn.gain.setValueAtTime(a,stop);gn.gain.setTargetAtTime(0,stop,rel/3);src.stop(stop+rel*2);return true}
 function playDrumSample(name,vel){const S=SP.buf.drums;if(!S)return false;const I=S.info,j=I.names.indexOf(name==='tom'?'tom':name);if(j<0)return false;
-const t=ctx.currentTime,src=ctx.createBufferSource(),gn=ctx.createGain();src.buffer=S.b;src.connect(gn).connect(master);gn.gain.value=0.85*Math.pow(vel/127,1.6);
+const t=ctx.currentTime+TAT,src=ctx.createBufferSource(),gn=ctx.createGain();src.buffer=S.b;src.connect(gn).connect(master);gn.gain.value=0.85*Math.pow(vel/127,1.6);
 src.start(t,j*I.slot+S.delay+I.onsets[j],I.slot-I.onsets[j]-0.05);return true}
 function sndOptions(){const k=st.preset,sel=$('snd');if(!sel)return;let h='';
 if(k==='drums')h='<option value="auto">Drum kit</option><option value="synth">Simple synth</option>';
@@ -857,7 +897,7 @@ for(let t=0;t<T;t++){let w=0;const o=t*352+fi*88;for(let p=0;p<88;p++)if(M.frame
 if(tot<5)return;let b=-1;for(let q=0;q<nk;q++)if(KINDS[q][1]===k&&(b<0||sc[q]>sc[b]))b=q;kindAuto[k]=b})}
 
 /* ---------- synth ---------- */
-let ctx=null,master=null;
+let ctx=null,master=null,TAT=0;
 function ensureCtx(){
 if(!ctx){const C=window.AudioContext||window.webkitAudioContext;if(!C)return;ctx=new C();master=ctx.createGain();const cp=ctx.createDynamicsCompressor();cp.threshold.value=-10;cp.knee.value=10;cp.ratio.value=3;cp.attack.value=0.005;cp.release.value=0.2;
 toneA=ctx.createBiquadFilter();toneB=ctx.createBiquadFilter();toneA.type=toneB.type='lowpass';toneA.Q.value=toneB.Q.value=0.6;eqLo=ctx.createBiquadFilter();eqLo.type='lowshelf';eqLo.frequency.value=350;eqMid=ctx.createBiquadFilter();eqMid.type='peaking';eqMid.frequency.value=1500;eqMid.Q.value=0.9;eqHi=ctx.createBiquadFilter();eqHi.type='highshelf';eqHi.frequency.value=4500;
@@ -867,6 +907,29 @@ const cv=ctx.createConvolver();cv.buffer=ir;revSend=ctx.createGain();revSend.gai
 master.gain.value=+$('syn').value;if(ctx.state==='suspended')ctx.resume();spLoad(kindFor(st.preset));
 if(!orgGain&&ctx.createMediaElementSource){try{const src=ctx.createMediaElementSource(au);orgGain=ctx.createGain();src.connect(orgGain).connect(ctx.destination);setOrg()}catch(e){orgGain=null}}
 }
+// ---- offline rendering and settings, used by the Colab tuning notebook (runs the real app in a headless browser) ----
+async function ncRenderParts(o){const ks=(o.parts||Object.keys(parts)).filter(k=>parts[k]&&parts[k].length),sr=o.sr||22050,t0=o.t0||0,L=o.L||dur;
+ensureCtx();for(const k of ks){const key=kindFor(k);if(key!=null)spLoad(key)}await Promise.all(Object.values(SP.pend));
+const keep={ctx,master,toneA,toneB,eqLo,eqMid,eqHi,revSend,pv:st.preset},oc=new OfflineAudioContext(1,Math.max(1,Math.ceil(L*sr)),sr);
+try{ctx=oc;master=oc.createGain();master.gain.value=+$('syn').value||0.7;const cp=oc.createDynamicsCompressor();cp.threshold.value=-10;cp.knee.value=10;cp.ratio.value=3;cp.attack.value=0.005;cp.release.value=0.2;
+toneA=oc.createBiquadFilter();toneB=oc.createBiquadFilter();toneA.type=toneB.type='lowpass';toneA.Q.value=toneB.Q.value=0.6;eqLo=oc.createBiquadFilter();eqLo.type='lowshelf';eqLo.frequency.value=350;eqMid=oc.createBiquadFilter();eqMid.type='peaking';eqMid.frequency.value=1500;eqMid.Q.value=0.9;eqHi=oc.createBiquadFilter();eqHi.type='highshelf';eqHi.frequency.value=4500;revSend=null;
+master.connect(toneA).connect(toneB).connect(eqLo).connect(eqMid).connect(eqHi).connect(cp).connect(oc.destination);
+if(ks.length===1)st.preset=ks[0];setTone();if(o.eq){eqLo.gain.value=o.eq.lo||0;eqMid.gain.value=o.eq.mid||0;eqHi.gain.value=o.eq.hi||0}else if(ks.length!==1){eqLo.gain.value=eqMid.gain.value=eqHi.gain.value=0}
+for(const k of ks){const ns=parts[k];for(const n of ns){if(n.s<t0||n.s>=t0+L)continue;TAT=n.s-t0;if(n.d)drumVoice(n.d,n.v);else voice(n.n,n.e-n.s,n.v,k)}}}
+finally{TAT=0;({ctx,master,toneA,toneB,eqLo,eqMid,eqHi,revSend}=keep);st.preset=keep.pv}
+const x=(await oc.startRendering()).getChannelData(0),u=new Int16Array(x.length);for(let i=0;i<x.length;i++)u[i]=Math.max(-32767,Math.min(32767,Math.round(x[i]*32767)));
+const b=new Uint8Array(u.buffer);let bin='';for(let i=0;i<b.length;i+=32768)bin+=String.fromCharCode.apply(null,b.subarray(i,i+32768));return btoa(bin)}
+function ncState(){return{type:songType,auto:songTypeAuto,filt:{...FILT},dur,parts:Object.fromEntries(Object.keys(TUNE).map(k=>[k,{sens:sens[k]?{...sens[k]}:undefined,tune:{...TUNE[k]},
+det:k==='voice'&&cfg.voice?{poly:cfg.voice.poly,thr:cfg.voice.thr,minMs:cfg.voice.minMs}:undefined,count:(parts[k]||[]).length}]))}}
+async function ncSet(o){if(o.type){typeOverride=o.type;songType=o.type==='auto'?songTypeAuto:o.type;applyTuning(o.fresh?'':songKey,songType);showType()}
+if(o.filt)Object.assign(FILT,o.filt);let v=false;
+for(const[k,x]of Object.entries(o.parts||{})){if(x.sens&&sens[k])sens[k]={...sens[k],...x.sens};if(x.tune)TUNE[k]={...TUNE[k],...x.tune};if(x.det&&k==='voice'){Object.assign(cfg.voice,x.det);v=true}}
+for(const k in busyCache)delete busyCache[k];for(const k of mParts)redecode(k);if(v||o.type)await reVoice();return ncState()}
+// note lists for scoring twitchiness: [start, end, pitch, velocity]
+function ncNotes(t0,L){return Object.fromEntries(Object.entries(parts).map(([k,ns])=>[k,(ns||[]).filter(n=>n.s>=t0&&n.s<t0+L).map(n=>[+n.s.toFixed(3),+n.e.toFixed(3),n.n||DORD.indexOf(n.d),n.v])]))}
+function voiceDup(t0,L){const v=(parts.voice||[]).filter(o=>o.s>=t0&&o.s<t0+L);if(!v.length)return 1;const o=[];for(const k of mParts)if(k!=='drums')for(const n of parts[k]||[])if(n.s>=t0-0.1&&n.s<t0+L+0.1)o.push(n);
+let d=0;for(const n of v)if(o.some(m=>Math.abs(m.s-n.s)<0.06&&(m.n-n.n)%12===0))d++;return d/v.length}
+window.nc={render:ncRenderParts,state:ncState,set:ncSet,notes:ncNotes,ready:()=>$('ov').hidden&&!!modelOut};
 function env(g,t,a,att,dec,sus,rel){g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(a,t+att);g.gain.setTargetAtTime(a*sus,t+att,dec);g.gain.setTargetAtTime(0.0001,rel,0.08)}
 function osc(type,f,t,stop,dest,gain=1){const o=ctx.createOscillator(),g=ctx.createGain();o.type=type;o.frequency.value=f;g.gain.value=gain;o.connect(g).connect(dest);o.start(t);o.stop(stop);return o}
 let nbuf=null;function noise(t,dur,dest,type,freq,q){if(!nbuf){nbuf=ctx.createBuffer(1,ctx.sampleRate,ctx.sampleRate);const d=nbuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
@@ -874,7 +937,7 @@ const src=ctx.createBufferSource(),fl=ctx.createBiquadFilter();src.buffer=nbuf;f
 function voice(n,d,vel,kk){kk=kk||st.preset;
 if(!ctx||+$('syn').value<=0)return;
 {const key=kindFor(kk);if(key!=null){if(playSample(key,n,d,vel,kk))return;spLoad(key)}}
-const k=kk,t=ctx.currentTime,f=440*2**((n-69)/12),a=vel/127*0.22,g=ctx.createGain();g.connect(master);const rel=t+Math.max(d,.08),end=rel+.6;
+const k=kk,t=ctx.currentTime+TAT,f=440*2**((n-69)/12),a=vel/127*0.22,g=ctx.createGain();g.connect(master);const rel=t+Math.max(d,.08),end=rel+.6;
 if(k==='guitar'){const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.setValueAtTime(f*8,t);lp.frequency.setTargetAtTime(f*2,t,0.25);lp.connect(g);osc('sawtooth',f,t,end,lp,0.6);osc('triangle',f,t,end,lp,0.6);env(g,t,a*1.1,.004,.5,.25,rel)}
 else if(k==='bass'){osc('sine',f,t,end,g);osc('triangle',f*2,t,end,g,0.25);env(g,t,a*1.6,.008,.4,.5,rel)}
 else if(k==='voice'||k==='lead'){const o=osc(k==='voice'?'triangle':'sawtooth',f,t,end,g,k==='voice'?1:0.35),lfo=ctx.createOscillator(),lg=ctx.createGain();lfo.frequency.value=5.5;lg.gain.value=f*0.006;lfo.connect(lg).connect(o.frequency);lfo.start(t);lfo.stop(end);env(g,t,a,.06,.6,.8,rel)}
@@ -883,7 +946,7 @@ else{osc('triangle',f,t,end,g);osc('sine',f*2,t,end,g,0.25);env(g,t,a,.008,.3,.3
 function drumVoice(d,vel){
 if(!ctx||+$('syn').value<=0)return;
 if(kindFor('drums')){if(playDrumSample(d,vel))return;spLoad('drums')}
-const t=ctx.currentTime,a=vel/127*0.5,g=ctx.createGain();g.connect(master);
+const t=ctx.currentTime+TAT,a=vel/127*0.5,g=ctx.createGain();g.connect(master);
 if(d==='kick'){const o=ctx.createOscillator();o.frequency.setValueAtTime(140,t);o.frequency.exponentialRampToValueAtTime(45,t+0.12);o.connect(g);g.gain.setValueAtTime(a*1.4,t);g.gain.exponentialRampToValueAtTime(0.001,t+0.35);o.start(t);o.stop(t+0.4)}
 else if(d==='snare'){g.gain.setValueAtTime(a,t);g.gain.exponentialRampToValueAtTime(0.001,t+0.2);noise(t,0.22,g,'bandpass',2200,0.6);const g2=ctx.createGain();g2.connect(master);g2.gain.setValueAtTime(a*0.6,t);g2.gain.exponentialRampToValueAtTime(0.001,t+0.1);osc('triangle',190,t,t+0.12,g2)}
 else if(d==='hat'){g.gain.setValueAtTime(a*0.5,t);g.gain.exponentialRampToValueAtTime(0.001,t+0.06);noise(t,0.07,g,'highpass',8000)}
@@ -892,7 +955,7 @@ else{const o=ctx.createOscillator();o.frequency.setValueAtTime(220,t);o.frequenc
 }
 
 /* ---------- transport ---------- */
-let lastT=0,loopA=null,loopB=null,allParts=false;
+let lastT=0,loopA=null,loopB=null,allParts=false,allSkip=new Set();
 const PLAY='<path d="M7 4l13 8-13 8z"/>',PAUSE='<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>';
 function setIco(){const p=!au.paused;$('ico').innerHTML=p?PAUSE:PLAY;$('play').setAttribute('aria-label',p?'Pause':'Play')}
 async function toggle(){ensureCtx();if(au.paused){if(dur&&au.currentTime>=dur-0.05)au.currentTime=0;lastT=au.currentTime;try{await au.play()}catch(e){}}else au.pause();setIco()}
@@ -916,7 +979,7 @@ requestAnimationFrame(frame);
 let t=au.currentTime||0;
 if(loopB!=null&&!au.paused&&t>=loopB){t=loopA!=null?loopA:0;au.currentTime=t;lastT=t}
 if(!au.paused){if(t<lastT-0.05||t-lastT>0.5)lastT=t;else{const r=au.playbackRate||1;
-if(allParts){for(const k of Object.keys(parts)){const ns=parts[k];if(!ns||!ns.length)continue;let a=0,b=ns.length;while(a<b){const m=(a+b)>>1;if(ns[m].s<=lastT)a=m+1;else b=m}
+if(allParts){for(const k of Object.keys(parts)){const ns=parts[k];if(!ns||!ns.length||allSkip.has(k))continue;let a=0,b=ns.length;while(a<b){const m=(a+b)>>1;if(ns[m].s<=lastT)a=m+1;else b=m}
 for(let i=a;i<ns.length&&ns[i].s<=t;i++){const o=ns[i];if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,k)}}}
 else for(let i=firstAfter(lastT);i<notes.length&&notes[i].s<=t;i++){const o=notes[i];if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v)}lastT=t}}else lastT=t;
 $('time').textContent=fmt(t)+' / '+fmt(dur);if(document.activeElement!==$('seek'))$('seek').value=t;
@@ -974,8 +1037,10 @@ function mtrk(ns,ch,prog,name){const ev=[];for(const o of ns){const n=o.d?DRUMS.
 ev.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const nb=[...new TextEncoder().encode(name)];const tr=[0,0xFF,0x03,...vl(nb.length),...nb];if(ch!==9)tr.push(0,0xC0|ch,prog);let last=0;
 for(const[t,on,n,v]of ev){tr.push(...vl(t-last),(on?0x90:0x80)|ch,n,v);last=t}tr.push(0,0xFF,0x2F,0);return [0x4D,0x54,0x72,0x6B,(tr.length>>>24)&255,(tr.length>>>16)&255,(tr.length>>>8)&255,tr.length&255,...tr]}
 function midi(all){const ks=all?Object.keys(parts).filter(k=>parts[k]&&parts[k].length):[st.preset];const tempo=[0x4D,0x54,0x72,0x6B,0,0,0,11,0,0xFF,0x51,3,0x07,0xA1,0x20,0,0xFF,0x2F,0];
-let body=[...tempo];ks.forEach((k,i)=>{const ch=k==='drums'?9:PITCHED.indexOf(k);body.push(...mtrk(k===st.preset?notes:(polishOn?polishedFor(k):parts[k]),ch,progFor(k),PRE[k].label))});
-const n=ks.length+1,h=[0x4D,0x54,0x68,0x64,0,0,0,6,0,1,(n>>8)&255,n&255,0x01,0xE0];return new Uint8Array([...h,...body])}
+let body=[...tempo],nt=0;ks.forEach((k,i)=>{const ch=k==='drums'?9:PITCHED.indexOf(k);
+if(k==='voice'&&vCount>1&&(all||vLine<0)){for(let q=0;q<vCount;q++){body.push(...mtrk((parts.voice||[]).filter(o=>(o.line||0)===q),Math.min(15,10+q),progFor(k),'Voice '+(q+1)));nt++}return}
+body.push(...mtrk(k===st.preset?notes:(polishOn?polishedFor(k):parts[k]),ch,progFor(k),PRE[k].label+(k==='voice'&&vLine>=0?' '+(vLine+1):'')));nt++});
+const n=nt+1,h=[0x4D,0x54,0x68,0x64,0,0,0,6,0,1,(n>>8)&255,n&255,0x01,0xE0];return new Uint8Array([...h,...body])}
 const CRC=new Uint32Array(256).map((_,n)=>{let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;return c});
 function zip(name,data){
 let c=0xFFFFFFFF;for(const b of data)c=CRC[(c^b)&255]^(c>>>8);c=(c^0xFFFFFFFF)>>>0;
@@ -1095,6 +1160,7 @@ return{score:Math.round(sc.harm+sc.dens+sc.tone+sc.dyn+sc.sus),sc,harm,busy,quie
 
 // nudge the settings towards the original; returns what was changed, in words
 const tuCl=(v,a,b)=>Math.max(a,Math.min(b,v)),tuR2=v=>Math.round(v*100)/100;
+const tuLim=(k,key,v)=>{const b=TU.base&&TU.base[k]&&TU.base[k].sens;return b?tuCl(v,b[key]-0.15,b[key]+0.15):v};
 async function tuVoiceRedetect(){const k0=st.preset;if(k0!=='voice')setView('voice');Object.assign(st,cfg.voice);arraysFor=null;if(await ensureArrays()){track();done()}if(k0!=='voice')setView(k0)}
 
 // Stage 1, one part on its own. The original has every instrument in it, so only what a single part can fairly be
@@ -1106,8 +1172,8 @@ if(shape<0.9&&c.thr>0.06){c.thr=tuR2(c.thr-0.02);det=true;did.push('catches more
 if(m.harm<0.88&&shape>0.85&&shape<1.2&&c.poly<4){c.poly++;det=true;did.push('listens for '+c.poly+' voices at once (harmonies)')}
 else if(m.harm>0.95&&c.poly>1&&m.busy>1.2){c.poly--;det=true;did.push('listens for fewer voices at once')}
 if(det)await tuVoiceRedetect()}
-else if(S){if(shape<0.9&&S.f<0.4){S.f=tuR2(tuCl(S.f+0.05,-0.4,0.4));re=true;did.push('more sensitive in busy passages')}
-else if(shape>1.15&&S.f>S.s){S.f=tuR2(tuCl(S.f-0.05,-0.4,0.4));re=true;did.push('less sensitive in busy passages')}}
+else if(S){const f0=S.f;if(shape<0.9)S.f=tuR2(tuLim(k,'f',tuCl(S.f+0.05,-0.4,0.4)));else if(shape>1.15&&S.f>S.s)S.f=tuR2(tuLim(k,'f',tuCl(S.f-0.05,-0.4,0.4)));
+if(S.f!==f0){re=true;did.push(S.f>f0?'more sensitive in busy passages':'less sensitive in busy passages')}}
 if(k!=='drums'){const d=m.tone,pair=(a,b)=>(O=>O)(((m.inR[a]?d[a]:0)+(m.inR[b]?d[b]:0))/((m.inR[a]?1:0)+(m.inR[b]?1:0)||1)),
 lo=pair(1,2),mid=pair(3,4),hi=pair(5,6),step=v=>tuCl(-0.5*v,-2,2);
 if(Math.abs(lo)>1.5){T.lo=tuR2(tuCl(T.lo+step(lo),D.lo-6,D.lo+6));did.push(lo<0?'warmer':'less boomy')}
@@ -1125,8 +1191,11 @@ const up=m.busy<0.95,dn=m.busy>1.12,cq=m.quiet>1.08,lq=m.quiet<0.9;
 for(const k of ks){const S=sens[k];if(k==='voice'){const c=cfg.voice;
 if(up&&c.thr>0.06){c.thr=tuR2(c.thr-0.02);vo=true}else if(dn&&c.thr<0.58){c.thr=tuR2(c.thr+0.02);vo=true}
 if(cq&&c.minMs<300){c.minMs+=20;vo=true}else if(lq&&c.minMs>40){c.minMs-=10;vo=true}continue}
-if(!S)continue;if(up&&S.f<0.4){S.f=tuR2(S.f+0.05);ch=true}else if(dn&&S.f>-0.4){S.f=tuR2(S.f-0.05);ch=true}
-if(cq&&S.s>-0.4){S.s=tuR2(S.s-0.05);ch=true}else if(lq&&S.s<0.4){S.s=tuR2(S.s+0.05);ch=true}if(ch)redecode(k)}
+if(!S)continue;const f0=S.f,s0=S.s;if(up)S.f=tuR2(tuLim(k,'f',tuCl(S.f+0.05,-0.4,0.4)));else if(dn)S.f=tuR2(tuLim(k,'f',tuCl(S.f-0.05,-0.4,0.4)));
+if(cq)S.s=tuR2(tuLim(k,'s',tuCl(S.s-0.05,-0.4,0.4)));else if(lq)S.s=tuR2(tuLim(k,'s',tuCl(S.s+0.05,-0.4,0.4)));if(S.f!==f0||S.s!==s0){ch=true;redecode(k)}}
+// stray notes in calm passages also mean the song needs stronger filters, and the reverse
+const F=FILT,m0=F.minNote,g0=F.merge;if(cq){F.minNote=tuR2(Math.min(0.16,F.minNote+0.015));F.merge=tuR2(Math.min(0.14,F.merge+0.01))}else if(lq){F.minNote=tuR2(Math.max(0,F.minNote-0.015));F.merge=tuR2(Math.max(0.03,F.merge-0.01))}
+if(F.minNote!==m0||F.merge!==g0){ch=true;for(const k of mParts)redecode(k)}
 if(vo)await tuVoiceRedetect();
 if(up)did.push('more notes in busy passages');if(dn)did.push('fewer notes in busy passages');if(cq)did.push('fewer stray notes in calm passages');if(lq)did.push('more notes in calm passages');
 return(ch||vo)?did:[]}
@@ -1154,22 +1223,25 @@ async function tuBand(ks,X,t0,L,mic,R,target,tag){
 const O=tuFeats(X,30,8000);tuLog('Whole band together','head');let best=null,flat=0,start=null;
 for(let r=1;r<=R;r++){tuSay(`${tag} · whole band, round ${r}: playing every extracted part together and recording it…`);
 const m=tuCompare(O,tuFeats(await tuPass('band',t0,L,mic)));if(start==null)start=m.score;
-const line=tuLine(r,m,O,true);if(!best||m.score>best.score+0.5){best={score:m.score,s:Object.fromEntries(ks.map(k=>[k,tuSnap(k)]))};flat=0}else flat++;
+const line=tuLine(r,m,O,true);if(!best||m.score>=best.score+2){best={score:m.score,filt:{...FILT},s:Object.fromEntries(ks.map(k=>[k,tuSnap(k)]))};flat=0}else flat++;
 if(m.score>=target){tuLog(line+' → close enough','good');break}
 if(flat>=2||r===R){tuLog(line+(flat>=2?' → no longer improving':' → last round'));break}
 const did=await tuAdjustBand(ks,m);tuLog(line+(did.length?' → '+did.join(', '):' → nothing left to adjust'));if(!did.length)break}
-for(const k of ks)await tuRestore(k,best.s[k]);return{score:best.score,start}}
+Object.assign(FILT,best.filt);for(const k of ks)await tuRestore(k,best.s[k]);return{score:best.score,start}}
 
 // remember this song's best settings, and learn defaults for new songs from every song where tuning helped
-function tuSave(key,ks,res){const d=TS.get();d.songs=d.songs||{};const own=d.songs[key]=d.songs[key]||{};
-for(const k of ks)own[k]={...tuSnap(k),score:res.score,start:res.start};
-d.defaults=d.defaults||{};let nL=0;
-for(const k of ks){const L=Object.values(d.songs).map(x=>x[k]).filter(x=>x&&x.score>x.start);nL=Math.max(nL,L.length);if(!L.length)continue;
-const avg=f=>Math.round(L.reduce((p,x)=>p+f(x),0)/L.length*100)/100,D=TUNE_DEF(k),e={tune:Object.fromEntries(Object.keys(D).map(q=>[q,avg(x=>x.tune[q]??D[q])]))};
-if(L.some(x=>x.sens))e.sens={s:avg(x=>x.sens?x.sens.s:SENS_DEF.s),f:avg(x=>x.sens?x.sens.f:SENS_DEF.f)};
-if(k==='voice')e.det={poly:Math.round(avg(x=>x.det?x.det.poly:1)),thr:avg(x=>x.det?x.det.thr:0.22),minMs:Math.round(avg(x=>x.det?x.det.minMs:80)/10)*10};
-d.defaults[k]=e}
-TS.put(d);return nL}
+function tuSave(key,ks,res){const d=TS.get();d.songs=d.songs||{};const old=d.songs[key]||{},parts0=old.parts||(old.type?{}:old);
+const own=d.songs[key]={type:songType,filt:{...FILT},parts:{...parts0},score:res.score,start:res.start};for(const k of ks)own.parts[k]=tuSnap(k);
+// learned for this song type: the middle value over songs of this type where tuning clearly helped (needs at least 2)
+const L=Object.values(d.songs).filter(x=>x&&x.type===songType&&x.parts&&x.score>=x.start+2);d.types=d.types||{};
+if(L.length>=2){const med=a=>{a=a.filter(v=>typeof v==='number').sort((p,q)=>p-q);return a.length?Math.round(a[a.length>>1]*1000)/1000:undefined};
+const t={filt:{},parts:{}};for(const q of Object.keys(TYPE_DEF[songType]))t.filt[q]=med(L.map(x=>x.filt&&x.filt[q]));
+for(const k of Object.keys(TUNE)){const P=L.map(x=>x.parts[k]).filter(Boolean);if(P.length<2)continue;const e={tune:{}};
+for(const q of Object.keys(TUNE_DEF(k)))e.tune[q]=med(P.map(x=>x.tune&&x.tune[q]));
+if(P.some(x=>x.sens))e.sens={s:med(P.map(x=>x.sens&&x.sens.s)),f:med(P.map(x=>x.sens&&x.sens.f))};
+if(k==='voice')e.det={poly:Math.round(med(P.map(x=>x.det&&x.det.poly))||1),thr:med(P.map(x=>x.det&&x.det.thr)),minMs:med(P.map(x=>x.det&&x.det.minMs))};t.parts[k]=e}
+d.types[songType]=t}
+delete d.defaults;TS.put(d);return L.length}
 
 async function tuRun(files){
 const sel=$('tuK').value,R=+$('tuR').value,target=+$('tuT').value,clip=$('tuClip').value;
@@ -1184,11 +1256,13 @@ if(!modelOut){tuLog(file.name+': the trained model couldn\'t run on this song, s
 const sd=au.duration||0,L=clip==='all'?Math.min(sd,480):Math.min(60,sd),t0=clip==='all'?0:Math.max(0,Math.min(sd-L,sd*0.25));
 tuLog(`${file.name} · ${fmt(t0)}–${fmt(t0+L)}`,'head');
 tuSay(tag+': playing the original out loud and recording it…');const X=await tuPass('orig',t0,L,mic);
+TU.base=Object.fromEntries(TU_PARTS.map(k=>[k,tuSnap(k)])),tuLog('Song type: '+TYPE_LABEL[songType]+(typeOverride==='auto'?' (detected)':''));
 const ks=[];for(const k of(sel==='all'?TU_PARTS:[sel]))if(await tuPart(k,X,t0,L,mic,Math.min(R,4),tag))ks.push(k);
 if(!ks.length){tuLog(file.name+': nothing to tune.','bad');continue}
-const res=await tuBand(ks,X,t0,L,mic,R,target,tag),nL=tuSave(songKey,ks,res);
+const vd=voiceDup(t0,L);allSkip=new Set(vd>=0.4?['voice']:[]);if(vd>=0.4)tuLog('The vocal part here only copies an instrument, so the whole-band pass leaves it out.');
+const res=await tuBand(ks,X,t0,L,mic,R,target,tag),nL=tuSave(songKey,ks,res);allSkip=new Set();
 summary.push(`${file.name}: ${res.score}/100`);
-tuLog(`${file.name}: whole band ${res.score}/100 (started at ${res.start}). Saved for this song`+(nL?`; new songs now start from what ${nL} tuned song${nL>1?'s':''} taught.`:'.'),'good')}
+tuLog(`${file.name}: whole band ${res.score}/100 (started at ${res.start}). Saved for this song`+(nL>=2?`; new ${TYPE_LABEL[songType].toLowerCase()} songs now start from what ${nL} tuned songs of this type taught.`:'.'),'good')}
 tuSay((files.length>1?'All songs done. ':'Done. ')+summary.join(' · '))}
 catch(e){console.error(e);tuSay(e.message==='stopped'?'Stopped. Settings are saved for the songs that finished.':'Tune-up stopped: '+e.message)}
 finally{au.pause();allParts=false;mic.close();try{lock&&lock.release()}catch(e){}TU.run=false;$('tuGo').textContent='Choose a zip or songs';$('tuLink').disabled=false;master.gain.value=+$('syn').value;setEq()}}
@@ -1237,7 +1311,7 @@ catch(e){tuSay(e.message+'. If the link opens a web page instead of the file, do
 $('tuGo').addEventListener('click',()=>{if(TU.run){TU.stop=true;tuSay('Stopping…');return}$('tuFiles').click()});
 $('tuFiles').addEventListener('change',async e=>{const f=[...e.target.files];e.target.value='';if(!f.length)return;try{tuStart(await tuExpand(f))}catch(er){tuSay(er.message+'.')}});
 $('tuLink').addEventListener('click',()=>{if(!TU.run)tuFromLink()});
-$('tuReset').addEventListener('click',async()=>{TS.put({});applyTuning(songKey);if(modelOut)for(const k of mParts)redecode(k);setEq();if(st.preset==='voice'){Object.assign(st,cfg.voice);arraysFor=null;if(await ensureArrays()){track();done()}}tuSay('Learned settings forgotten. Every song now starts from the factory settings.')});
+$('tuReset').addEventListener('click',async()=>{TS.put({});applyTuning(songKey,songType);if(modelOut)for(const k of mParts)redecode(k);setEq();if(st.preset==='voice'){Object.assign(st,cfg.voice);arraysFor=null;if(await ensureArrays()){track();done()}}tuSay('Learned settings forgotten. Every song now starts from the factory settings.')});
 window.__tuZip=tuZip;
 
 if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});
