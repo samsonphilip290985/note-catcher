@@ -157,6 +157,7 @@ label.row em{font-style:normal;color:var(--mute);font-weight:400}
 <label class="row"><span>Instrument sound</span><select id="snd"></select></label>
 <label class="row"><span>Tone <em id="toneV">Matched to the recording</em></span><input id="tone" type="range" min="-1" max="1" step="0.1" value="0"></label>
 <p id="sndTxt"></p>
+<p id="prTxt" style="color:#e6cfd6;font-size:13px;margin:.2em 0"></p>
 <p id="polTxt"></p>
 <label class="chk"><input type="checkbox" id="pFill" checked> Polished: fill missing passages by listening to the song</label>
 <label class="row"><span>Keyboard timing <em id="dispOffV">on time</em></span><input type="range" id="dispOff" min="-300" max="300" step="10" value="0"></label>
@@ -684,7 +685,7 @@ if(PRE[k].tun)assignFrets(ns,PRE[k].tun);
 const ki=k==='drums'?null:findKey(ns);
 if(k==='drums'){const c={};for(const o of ns)c[o.d]=(c[o.d]||0)+1;mInfo[k]=DRUMS.filter(d=>c[d.k]).map(d=>d.label+' '+c[d.k]).join(', ')+(tp?'. Beat ≈ '+Math.round(60/tp)+' bpm.':'.')}
 else mInfo[k]=(ki&&ns.length?'Detected key: '+ki.name+'. ':'')+(tp?'Beat ≈ '+Math.round(60/tp)+' bpm.':'');
-if(k!=='drums'&&k!=='voice'&&$('rePress')&&$('rePress').checked){for(const o of ns)if(o.v0==null)o.v0=o.v;ns=keepOn(ns)}if(k==='guitar'&&G5K&&modelOut===g5For)guitarTones(ns);parts[k]=ns;noteDyn(k,ns);if(st.preset===k){notes=ns;syncModel();applyPolish()}}
+if(k!=='drums'&&k!=='voice'&&$('rePress')&&$('rePress').checked){for(const o of ns)if(o.v0==null)o.v0=o.v;ns=keepOn(ns)}if(k==='guitar'&&G5K&&modelOut===g5For)guitarTones(ns);parts[k]=ns;noteDyn(k,ns);if(k==='piano')heldPre(ns);if(st.preset===k){notes=ns;syncModel();applyPolish()}}
 function syncModel(){const k=st.preset;if(!mParts.has(k))return;
 $('mdlTxt').textContent=(k==='drums'?'Kick, snare, hi-hat, toms and crash found by the trained model.':'Notes found by the trained model.')+(engMode==='js'?' This device ran it in slower compatibility mode.':'');
 const lab=v=>{const n=Math.round(v*20);return n===0?'0':(n>0?'+'+n:'−'+(-n))};$('sensS').value=sens[k].s;$('sensF').value=sens[k].f;$('sensSV').textContent=lab(sens[k].s);$('sensFV').textContent=lab(sens[k].f);
@@ -1138,6 +1139,7 @@ function keepOn(ns){if(!spec||!frames||!ns||ns.length<2)return ns;const last={},
 // How long a note keeps sounding in the recording after its key is released (for the display only): follow its pitch's
 // level until it has dropped 20 dB below the start, rises again (another note), the same key is struck again, or 6 s.
 const HELDT=new WeakMap();
+function heldPre(ns){let i=0;const step=()=>{if(parts.piano!==ns)return;const e=Math.min(ns.length,i+40);for(;i<e;i++)if(ns[i].n)heldEnd(ns[i],ns);if(i<ns.length)setTimeout(step,15)};setTimeout(step,30)}
 function heldEnd(o,ns){if(HELDT.has(o))return HELDT.get(o);let end=o.e;
  if(spec&&frames&&o.n){const bw=SR/N,f0=440*2**((o.n-69)/12),L=f=>lvlAt(b=>spec[f*MAXB+b],bw,f0),fa=Math.round((o.s+0.06)*FPS),pk=Math.max(L(Math.min(frames-1,fa)),1e-9);
   const again=(ns||[]).find(q=>q!==o&&q.n===o.n&&q.s>o.s+0.02),stop=Math.min(again?again.s:1e9,o.s+6);let f=Math.round(o.e*FPS),prev=1e9,up=0;
@@ -1243,16 +1245,17 @@ master.gain.value=+$('syn').value;if(ctx.state==='suspended')ctx.resume();spLoad
 if(!orgGain&&ctx.createMediaElementSource){try{const src=ctx.createMediaElementSource(au);orgGain=ctx.createGain();src.connect(orgGain).connect(ctx.destination);setOrg()}catch(e){orgGain=null}}
 }
 // ---- offline rendering and settings, used by the Colab tuning notebook (runs the real app in a headless browser) ----
-async function ncRenderParts(o){const ks=(o.parts||Object.keys(parts)).filter(k=>parts[k]&&parts[k].length),sr=o.sr||22050,t0=o.t0||0,L=o.L||dur;
-ensureCtx();for(const k of ks){const key=kindFor(k);if(key!=null)spLoad(key)}await Promise.all(Object.values(SP.pend));
+async function ncRenderParts(o){const ks=(o.parts||Object.keys(parts)).filter(k=>(o.lists&&o.lists[k]&&o.lists[k].length)||(parts[k]&&parts[k].length)),sr=o.sr||22050,t0=o.t0||0,L=o.L||dur;
+ensureCtx();for(const k of ks){const key=kindFor(k==='_view'?st.preset:k);if(key!=null)spLoad(key)}await Promise.all(Object.values(SP.pend));
 const keep={ctx,master,toneA,toneB,eqLo,eqMid,eqHi,revSend,pv:st.preset},oc=new OfflineAudioContext(1,Math.max(1,Math.ceil(L*sr)),sr);
 try{ctx=oc;master=oc.createGain();master.gain.value=+$('syn').value||0.7;const cp=oc.createDynamicsCompressor();cp.threshold.value=-10;cp.knee.value=10;cp.ratio.value=3;cp.attack.value=0.005;cp.release.value=0.2;
 toneA=oc.createBiquadFilter();toneB=oc.createBiquadFilter();toneA.type=toneB.type='lowpass';toneA.Q.value=toneB.Q.value=0.6;eqLo=oc.createBiquadFilter();eqLo.type='lowshelf';eqLo.frequency.value=350;eqMid=oc.createBiquadFilter();eqMid.type='peaking';eqMid.frequency.value=1500;eqMid.Q.value=0.9;eqHi=oc.createBiquadFilter();eqHi.type='highshelf';eqHi.frequency.value=4500;revSend=null;
 master.connect(toneA).connect(toneB).connect(eqLo).connect(eqMid).connect(eqHi).connect(cp).connect(oc.destination);
-if(ks.length===1)st.preset=ks[0];setTone();if(o.eq){eqLo.gain.value=o.eq.lo||0;eqMid.gain.value=o.eq.mid||0;eqHi.gain.value=o.eq.hi||0}else if(ks.length!==1){eqLo.gain.value=eqMid.gain.value=eqHi.gain.value=0}
-for(const k of ks){const ns=parts[k];for(const n of ns){if(n.s<t0||n.s>=t0+L)continue;TAT=n.s-t0;if(n.d)drumVoice(n.d,n.v);else voice(n.n,n.e-n.s,n.v,k)}}}
+if(ks.length===1&&ks[0]!=='_view')st.preset=ks[0];setTone();if(o.eq){eqLo.gain.value=o.eq.lo||0;eqMid.gain.value=o.eq.mid||0;eqHi.gain.value=o.eq.hi||0}else if(ks.length!==1){eqLo.gain.value=eqMid.gain.value=eqHi.gain.value=0}
+for(const k of ks){const ns=(o.lists&&o.lists[k])||parts[k];for(const n of ns){if(n.s<t0||n.s>=t0+L)continue;TAT=n.s-t0;if(n.d)drumVoice(n.d,n.v);else voice(n.n,n.e-n.s,n.v,k==='_view'?undefined:k,n)}}
+if(o.orig&&origAB&&o.orig>0){const os=oc.createBufferSource(),og=oc.createGain();os.buffer=origAB;og.gain.value=o.orig;os.connect(og).connect(oc.destination);os.start(0,t0,L)}}
 finally{TAT=0;({ctx,master,toneA,toneB,eqLo,eqMid,eqHi,revSend}=keep);st.preset=keep.pv}
-const x=(await oc.startRendering()).getChannelData(0),u=new Int16Array(x.length);for(let i=0;i<x.length;i++)u[i]=Math.max(-32767,Math.min(32767,Math.round(x[i]*32767)));
+const x=(await oc.startRendering()).getChannelData(0);if(o.raw)return x;const u=new Int16Array(x.length);for(let i=0;i<x.length;i++)u[i]=Math.max(-32767,Math.min(32767,Math.round(x[i]*32767)));
 const b=new Uint8Array(u.buffer);let bin='';for(let i=0;i<b.length;i+=32768)bin+=String.fromCharCode.apply(null,b.subarray(i,i+32768));return btoa(bin)}
 function ncState(){return{type:songType,auto:songTypeAuto,filt:{...FILT},dur,parts:Object.fromEntries(Object.keys(TUNE).map(k=>[k,{sens:sens[k]?{...sens[k]}:undefined,tune:{...TUNE[k]},
 det:k==='voice'&&cfg.voice?{poly:cfg.voice.poly,thr:cfg.voice.thr,minMs:cfg.voice.minMs}:undefined,count:(parts[k]||[]).length}]))}}
@@ -1515,6 +1518,7 @@ const vSeparate=()=>sepEnsure(st.preset==='voice'&&vCount>1?Array.from({length:v
 function vRoute(force){const key=VS.on?sepKeyNow():null;
 if(key===VS.cur&&!force)return;
 if(key!=null&&!(VS.tr&&VS.tr[key])){if(!VS.busy)vSeparate().then(ok=>{if(ok)vRoute(true);else{VS.on=false;vBar()}});return}
+if(key==null&&PR.blob&&PR.sig===prSig()){VS.cur=null;prSwap();vBar();return}
 const blob=key==null?origBlob:VS.tr[key];if(!blob)return;
 const t=au.currentTime||0,was=!au.paused,rate=+$('speed').value||1;if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(blob);au.src=url;VS.cur=key;
 au.addEventListener('loadedmetadata',()=>{try{au.currentTime=Math.min(t,au.duration||t)}catch(e){}au.playbackRate=rate;au.preservesPitch=true;au.webkitPreservesPitch=true;lastT=t;if(was)au.play().catch(()=>{})},{once:true});setOrg();vBar()}
@@ -1621,14 +1625,49 @@ const REPC=new WeakMap();
 function repIndex(ns){let m=REPC.get(ns);if(m)return m;m=new Map();const last={};for(const o of ns){if(o.d||!o.n)continue;const p=last[o.n];m.set(o,p&&o.s-p.e<0.3?(m.get(p)||0)+1:0);last[o.n]=o}REPC.set(ns,m);return m}
 function shadeCol(h,f){const n=parseInt(h.slice(1),16);let r=n>>16,g=n>>8&255,b=n&255;if(f<0){r*=1+f;g*=1+f;b*=1+f}else{r+=(255-r)*f;g+=(255-g)*f;b+=(255-b)*f}return`rgb(${r|0},${g|0},${b|0})`}
 function keyCol(o,base,RP,t){const rp=RP.get(o)||0,since=t-o.s;let c=shadeCol(base,rp%2?-0.28:0);if(rp>0&&since<0.1)c=shadeCol(base,0.55*(1-since/0.1));return c}
+// Notes are scheduled a quarter of a second ahead, each at its exact moment on the audio clock, instead of being started
+// whenever the screen happens to redraw (a slow redraw on a busy phone used to make notes late and uneven).
+// The song position between the audio element's own (coarse) updates is estimated from the system clock.
+const SCH={s:0,a:null,p:0,last:0,ahead:0.25};
+function songNow(){const t=au.currentTime||0,now=performance.now(),r=au.playbackRate||1;
+ if(SCH.a===null||t!==SCH.a){SCH.a=t;SCH.p=now}let e=SCH.a+(now-SCH.p)/1000*r;if(e>t+0.3)e=t;return Math.max(e,SCH.last)}
+function playAt(o,k,when,r){const keep=TAT;TAT=Math.max(0,when);try{if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,k,o)}finally{TAT=keep}}
+function schedTick(){if(origAB&&!(typeof TU!=='undefined'&&TU&&TU.run)){SCH.s=au.currentTime||0;SCH.a=null;SCH.last=0;lastT=SCH.s;return}   // a loaded song plays its rendered track: nothing live
+if(au.paused||VS.cur!=null){SCH.s=au.currentTime||0;SCH.a=null;SCH.last=0;lastT=SCH.s;return}
+ const est=songNow(),r=au.playbackRate||1;
+ if(est<SCH.s-0.35||est-SCH.s>0.8){SCH.s=est;SCH.last=est;lastT=est;return}   // a jump (seek, loop): start from here
+ SCH.last=est;const to=est+SCH.ahead;if(to<=SCH.s)return;
+ if(allParts){for(const k of Object.keys(parts)){const ns=parts[k];if(!ns||!ns.length||allSkip.has(k))continue;let a=0,b=ns.length;while(a<b){const m=(a+b)>>1;if(ns[m].s<=SCH.s)a=m+1;else b=m}
+   for(let i=a;i<ns.length&&ns[i].s<=to;i++)playAt(ns[i],k,(ns[i].s-est)/r,r)}}
+ else for(let i=firstAfter(SCH.s);i<notes.length&&notes[i].s<=to;i++)playAt(notes[i],undefined,(notes[i].s-est)/r,r);
+ SCH.s=to;lastT=est}
+setInterval(()=>{if(!document.hidden)schedTick()},40);
+// "Hear: found notes" plays a track rendered ahead of time (the notes shown, mixed with the original song if it is on), like
+// any recording: nothing is generated live, and the keyboard follows that track's own clock. When something that changes the
+// sound changes, the track is rendered again and swapped in at the same place.
+const PR={sig:null,busy:false,blob:null,want:false,ids:new WeakMap(),n:0};
+function prId(a){if(!a)return 0;if(!PR.ids.has(a))PR.ids.set(a,++PR.n);return PR.ids.get(a)}
+function prSig(){if(!origAB||!dur)return null;const v=n=>$(n)?$(n).value:'';return JSON.stringify([allParts,allParts?Object.keys(parts).filter(k=>!allSkip.has(k)).map(k=>[k,prId(parts[k])]):[st.preset,prId(notes)],
+ v('syn'),v('org'),v('tone'),v('dyn'),JSON.stringify(kindSel),polishOn,$('heldShow')?0:0])}
+function wavBlob(x,sr){const n=x.length,b=new ArrayBuffer(44+n*2),d=new DataView(b),w=(o,t)=>{for(let i=0;i<t.length;i++)d.setUint8(o+i,t.charCodeAt(i))};
+ w(0,'RIFF');d.setUint32(4,36+n*2,true);w(8,'WAVE');w(12,'fmt ');d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,1,true);d.setUint32(24,sr,true);d.setUint32(28,sr*2,true);d.setUint16(32,2,true);d.setUint16(34,16,true);w(36,'data');d.setUint32(40,n*2,true);
+ for(let i=0;i<n;i++)d.setInt16(44+i*2,Math.max(-32767,Math.min(32767,Math.round(x[i]*32767))),true);return new Blob([b],{type:'audio/wav'})}
+async function prRender(){const sig=prSig();if(!sig||PR.busy||sig===PR.sig)return;PR.busy=true;const was=!au.paused;
+ try{const lists=allParts?Object.fromEntries(Object.keys(parts).filter(k=>!allSkip.has(k)&&parts[k]&&parts[k].length).map(k=>[k,parts[k]])):{_view:notes||[]};
+  const x=await ncRenderParts({parts:Object.keys(lists),lists,sr:22050,t0:0,L:dur,raw:true,orig:+$('org').value||0});
+  if(sig!==prSig()){PR.busy=false;return prRender()}
+  PR.sig=sig;PR.blob=wavBlob(x,22050);if(!VS.on)prSwap()}
+ catch(e){console.error(e)}finally{PR.busy=false;$('prTxt')&&($('prTxt').textContent='')}}
+function prSwap(){if(!PR.blob||VS.on)return;const t=au.currentTime||0,was=!au.paused||PR.want,rate=+$('speed').value||1;if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(PR.blob);au.src=url;VS.cur='notes';PR.want=false;
+ au.addEventListener('loadedmetadata',()=>{try{au.currentTime=Math.min(t,au.duration||t)}catch(e){}au.playbackRate=rate;au.preservesPitch=true;au.webkitPreservesPitch=true;lastT=t;setOrg();if(was)au.play().catch(()=>{})},{once:true})}
+setInterval(()=>{if(typeof TU!=='undefined'&&TU&&TU.run)return;if(VS.on)return;const sig=prSig();if(!sig)return;
+ if(sig!==PR.sig){if(!au.paused&&VS.cur!=='notes'){au.pause();PR.want=true}if(!PR.busy){$('prTxt')&&($('prTxt').textContent='Preparing the playback…');prRender()}}
+ else if(VS.cur!=='notes'&&PR.blob)prSwap()},500);
 function frame(){
 requestAnimationFrame(frame);
 let t=au.currentTime||0;
-if(loopB!=null&&!au.paused&&t>=loopB){t=loopA!=null?loopA:0;au.currentTime=t;lastT=t}
-if(!au.paused&&VS.cur==null){if(t<lastT-0.05||t-lastT>0.5)lastT=t;else{const r=au.playbackRate||1;
-if(allParts){for(const k of Object.keys(parts)){const ns=parts[k];if(!ns||!ns.length||allSkip.has(k))continue;let a=0,b=ns.length;while(a<b){const m=(a+b)>>1;if(ns[m].s<=lastT)a=m+1;else b=m}
-for(let i=a;i<ns.length&&ns[i].s<=t;i++){const o=ns[i];if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,k,o)}}}
-else for(let i=firstAfter(lastT);i<notes.length&&notes[i].s<=t;i++){const o=notes[i];if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,undefined,o)}lastT=t}}else lastT=t;
+if(loopB!=null&&!au.paused&&t>=loopB){t=loopA!=null?loopA:0;au.currentTime=t;lastT=t;SCH.s=t;SCH.a=null}
+schedTick();
 $('time').textContent=fmt(t)+' / '+fmt(dur);if(document.activeElement!==$('seek'))$('seek').value=t;
 if(!W)return;
 if(!au.paused){const off=+($('dispOff')?$('dispOff').value:0)/1000;t=Math.max(0,t+off*(au.playbackRate||1))}   // keyboard timing: show the picture a little earlier or later
@@ -1899,6 +1938,7 @@ async function tuRun(files){
 const sel=$('tuK').value,R=+$('tuR').value,target=+$('tuT').value,clip=$('tuClip').value;
 ensureCtx();if(!ctx){tuSay('This phone can\'t play audio here.');return}
 TU.sim=$('tuSim')&&$('tuSim').value==='sim';
+if(typeof VS!=='undefined'&&VS.cur==='notes'&&origBlob)setSrc(origBlob);   // the tune-up plays the notes live, against the original track
 let mic;try{mic=TU.sim?{start(){},stop(){return new Float32Array(0)},close(){}}:await(window.tuMicHook||tuMic)()}catch(e){tuSay('Microphone access was refused. Allow it in your phone\'s settings for this app, then try again.');return}
 let lock=null;try{lock=await navigator.wakeLock.request('screen')}catch(e){}
 TU.run=true;TU.stop=false;$('tuGo').textContent='Stop';$('tuLink').disabled=true;$('tuLog').innerHTML='';const summary=[];
