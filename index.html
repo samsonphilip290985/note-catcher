@@ -169,7 +169,8 @@ label.row em{font-style:normal;color:var(--mute);font-weight:400}
 
 <section class="card" id="tuCard">
 <h2>Auto tune-up</h2>
-<p>Give it a link to a zip of songs, or pick a zip or songs on your phone. It plays each song's extracted parts and then the original through the phone speaker, records both with the microphone and compares them. It adjusts the playback settings and repeats until the two match closely, then moves on to the next song. Put the phone down in a quiet room, keep the volume steady, and leave the app open.</p>
+<p>Give it a link to a zip of songs, or pick a zip or songs on your phone. It plays each song's extracted parts and then the original, listens to both and compares them, either out loud through the phone speaker and microphone, or silently inside the app through a simulated phone speaker, room and microphone. It adjusts the playback settings and repeats until the two match closely, then moves on to the next song. For the speaker and microphone, put the phone down in a quiet room, keep the volume steady, and leave the app open.</p>
+<label class="row"><span>Listen with</span><select id="tuSim"><option value="mic" selected>Phone speaker and microphone</option><option value="sim">Simulated speaker, room and mic (silent, faster)</option></select></label>
 <label class="row"><span>Instrument</span><select id="tuK"></select></label>
 <label class="row"><span>Listen to</span><select id="tuClip"><option value="60" selected>One minute of each song</option><option value="all">The whole song</option></select></label>
 <label class="row"><span>Rounds per song, at most</span><select id="tuR"><option>4</option><option selected>6</option><option>10</option></select></label>
@@ -182,6 +183,14 @@ label.row em{font-style:normal;color:var(--mute);font-weight:400}
 <button class="btn" id="tuReset">Forget learned settings</button>
 <p id="tuTxt"></p>
 <ol id="tuLog"></ol>
+<h3>Tune with a video of your playing</h3>
+<p>Pick a video of yourself playing piano, filmed from above so the whole keyboard and your hands are in view. The app finds the notes in the sound, watches which keys your fingers are on, checks every note against them, then adjusts the piano settings to match what you really played. Nothing is played out loud. The hand tracker (Google MediaPipe) loads from the internet the first time.</p>
+<button class="btn main" id="vtGo">Choose a video</button>
+<input type="file" id="vtFile" accept="video/*" hidden>
+<button class="btn" id="vtCsv" hidden>Download the checked notes</button>
+<p id="vtTxt"></p>
+<canvas id="vtCv" hidden style="width:100%;border-radius:8px;margin:.4em 0"></canvas>
+<ol id="vtLog"></ol>
 </section>
 
 <section class="card">
@@ -1717,6 +1726,7 @@ const s=oc.createBufferSource();s.buffer=b;s.connect(oc.destination);s.start();r
 
 // one pass: play either the extracted part or the original out loud, and record it
 async function tuPass(mode,t0,L,mic){
+if(TU.sim)return tuSimPass(mode,t0,L);
 au.pause();const org0=$('org').value;
 if(mode==='orig'){master.gain.value=0;$('org').value=1}else{master.gain.value=+$('syn').value||0.7;$('org').value=0}
 allParts=mode==='band';if(allParts&&eqLo){eqLo.gain.value=eqMid.gain.value=eqHi.gain.value=0}
@@ -1858,7 +1868,8 @@ delete d.defaults;TS.put(d);return L.length}
 async function tuRun(files){
 const sel=$('tuK').value,R=+$('tuR').value,target=+$('tuT').value,clip=$('tuClip').value;
 ensureCtx();if(!ctx){tuSay('This phone can\'t play audio here.');return}
-let mic;try{mic=await(window.tuMicHook||tuMic)()}catch(e){tuSay('Microphone access was refused. Allow it in your phone\'s settings for this app, then try again.');return}
+TU.sim=$('tuSim')&&$('tuSim').value==='sim';
+let mic;try{mic=TU.sim?{start(){},stop(){return new Float32Array(0)},close(){}}:await(window.tuMicHook||tuMic)()}catch(e){tuSay('Microphone access was refused. Allow it in your phone\'s settings for this app, then try again.');return}
 let lock=null;try{lock=await navigator.wakeLock.request('screen')}catch(e){}
 TU.run=true;TU.stop=false;$('tuGo').textContent='Stop';$('tuLink').disabled=true;$('tuLog').innerHTML='';const summary=[];
 try{for(let si=0;si<files.length;si++){const it=files[si],tag=`Song ${si+1} of ${files.length}`;
@@ -1925,6 +1936,157 @@ $('tuFiles').addEventListener('change',async e=>{const f=[...e.target.files];e.t
 $('tuLink').addEventListener('click',()=>{if(!TU.run)tuFromLink()});
 $('tuReset').addEventListener('click',async()=>{TS.put({});applyTuning(songKey,songType);if(modelOut)for(const k of mParts)redecode(k);setEq();if(st.preset==='voice'){Object.assign(st,cfg.voice);arraysFor=null;if(await ensureArrays()){track();done()}}tuSay('Learned settings forgotten. Every song now starts from the factory settings.')});
 window.__tuZip=tuZip;
+
+
+/* ---------- silent tune-up: a simulated phone speaker, room and microphone inside the app ----------
+   The same chain the Colab tuning engine uses: a small speaker (little bass, rolled-off top, straining a little when loud),
+   a small room with a table and a wall nearby, and the microphone's own low cut and hiss. Nothing is played out loud. */
+let TU_IR=null;
+function tuRoomIR(sr){if(TU_IR&&TU_IR.sr===sr)return TU_IR.b;let seed=7;const rnd=()=>{seed=(seed*16807)%2147483647;return seed/2147483647*2-1};
+ const rt=0.35,L=Math.round(sr*rt),ir=new Float32Array(L);for(let i=0;i<L;i++)ir[i]=rnd()*Math.exp(-6.9*i/sr/rt)*0.12;ir[0]=1;ir[Math.round(0.004*sr)]+=0.35;ir[Math.round(0.009*sr)]+=0.2;
+ const b=new AudioBuffer({length:L,numberOfChannels:1,sampleRate:sr});b.copyToChannel(ir,0);TU_IR={sr,b};return b}
+async function tuPhoneSim(x,sr){if(!x.length)return x;let pk=0;for(let i=0;i<x.length;i++)pk=Math.max(pk,Math.abs(x[i]));
+ const oc=new OfflineAudioContext(1,x.length,sr),b=oc.createBuffer(1,x.length,sr);b.copyToChannel(x,0);const src=oc.createBufferSource();src.buffer=b;
+ const hp=oc.createBiquadFilter();hp.type='highpass';hp.frequency.value=280;const lp=oc.createBiquadFilter();lp.type='lowpass';lp.frequency.value=9000;
+ const g=oc.createGain();g.gain.value=1/(pk+1e-9);const ws=oc.createWaveShaper(),c=new Float32Array(1024);for(let i=0;i<1024;i++){const v=i/511.5-1;c[i]=Math.tanh(2.2*v)/2.2}ws.curve=c;
+ const cv=oc.createConvolver();cv.normalize=false;cv.buffer=tuRoomIR(sr);const mh=oc.createBiquadFilter();mh.type='highpass';mh.frequency.value=90;mh.Q.value=0.5;
+ src.connect(hp).connect(lp).connect(g).connect(ws).connect(cv).connect(mh).connect(oc.destination);src.start();
+ const y=(await oc.startRendering()).getChannelData(0);let m=0;for(let i=0;i<y.length;i++)m=Math.max(m,Math.abs(y[i]));
+ let seed=11;const n=10**(-55/20)*m;for(let i=0;i<y.length;i++){seed=(seed*16807)%2147483647;y[i]+=(seed/2147483647*2-1)*n*1.7}return y}
+async function tuSimPass(mode,t0,L){let x;
+ if(mode==='orig'){if(!origAB)throw new Error('the original recording is not loaded');const oc=new OfflineAudioContext(1,Math.max(1,Math.ceil(L*SR)),SR),s=oc.createBufferSource();
+  s.buffer=origAB;s.connect(oc.destination);s.start(0,t0,L);x=(await oc.startRendering()).getChannelData(0)}
+ else{const ks=mode==='band'?Object.keys(parts).filter(k=>parts[k]&&parts[k].length&&!allSkip.has(k)):[st.preset];
+  const b64=await ncRenderParts({parts:ks,sr:SR,t0,L}),bin=atob(b64),u=new Int16Array(bin.length>>1);for(let i=0;i<u.length;i++)u[i]=(bin.charCodeAt(2*i)|bin.charCodeAt(2*i+1)<<8)<<16>>16;
+  x=new Float32Array(u.length);for(let i=0;i<u.length;i++)x[i]=u[i]/32768}
+ if(TU.stop)throw new Error('stopped');return tuPhoneSim(x,SR)}
+
+/* ---------- video tune-up: watch the player's hands, check every note against the keys the fingers are on ----------
+   1. the keyboard: found in a picture of the video with the hands taken out (the middle value of many frames);
+      the black keys give the layout (groups of two and three), the sound gives the octave.
+   2. the hands: Google MediaPipe's hand tracker follows the fingertips through the video.
+   3. each note the app heard is checked: a finger on that key when it starts (confirmed), or no finger there
+      (a stray note, or an overtone of a lower note). Keys a finger lands on where the model heard something faint,
+      but too faint to keep, are missed notes.
+   4. the piano settings are adjusted until the app's notes match the checked notes as closely as possible, and saved. */
+const VT={run:false,res:null};
+function vtSay(t){$('vtTxt').textContent=t}
+function vtLog(t,cls){const li=document.createElement('li');li.textContent=t;if(cls)li.className=cls;$('vtLog').appendChild(li)}
+const vtSeek=(v,t)=>new Promise(ok=>{const f=()=>{v.removeEventListener('seeked',f);ok()};v.addEventListener('seeked',f);v.currentTime=t});
+// a picture of the keyboard without the hands: the middle (median) brightness of each pixel over many frames
+async function vtBackground(v,W,H,n){const cv=document.createElement('canvas');cv.width=W;cv.height=H;const g=cv.getContext('2d',{willReadFrequently:true}),fr=[];
+ for(let i=0;i<n;i++){await vtSeek(v,(i+0.5)/n*v.duration);g.drawImage(v,0,0,W,H);const d=g.getImageData(0,0,W,H).data,y=new Uint8Array(W*H);for(let p=0;p<W*H;p++)y[p]=(d[4*p]*77+d[4*p+1]*150+d[4*p+2]*29)>>8;fr.push(y);vtSay(`Finding the keyboard: looking at frame ${i+1} of ${n}…`)}
+ const out=new Uint8Array(W*H),col=new Uint8Array(n);for(let p=0;p<W*H;p++){for(let i=0;i<n;i++)col[i]=fr[i][p];col.sort();out[p]=col[n>>1]}return out}
+// find the keyboard and its keys in that picture (the keyboard should run roughly left to right across the video)
+function vtKeyboard(G,W,H){const row=y=>G.subarray(y*W,(y+1)*W),pct=(a,q)=>{const s=Array.from(a).sort((x,y)=>x-y);return s[Math.floor(q*(s.length-1))]};
+ const tr=new Float32Array(H),br=new Float32Array(H);
+ for(let y=0;y<H;y++){const r=row(y),lo=pct(r,0.1),hi=pct(r,0.9);br[y]=hi;if(hi-lo<40){tr[y]=0;continue}const th=(lo+hi)/2;let c=0,s0=-1;for(let x=0;x<=W;x++){const dk=x<W&&r[x]<th;if(dk&&s0<0)s0=x;if(!dk&&s0>=0){const w=x-s0;if(w>=Math.max(3,W*0.006)&&w<=W*0.06)c++;s0=-1}}tr[y]=c}   // dark stretches as wide as a black key (not the thin lines between white keys)
+ const mx=Math.max(...tr);if(mx<7)return null;
+ // the black-key band: the longest run of rows with many dark/light changes
+ let best=[0,-1],a=-1;for(let y=0;y<=H;y++){const on=y<H&&tr[y]>=Math.max(6,mx*0.5);if(on&&a<0)a=y;if(!on&&a>=0){if(y-a>best[1]-best[0])best=[a,y];a=-1}}
+ const[b0,b1]=best,bh=b1-b0;if(bh<4)return null;
+ // the white key fronts: bright rows with few changes, below the black keys (or above them if the camera faces the player)
+ const run=(y,d)=>{let n=0;for(;y>=0&&y<H&&tr[y]<Math.max(3,mx*0.25)&&br[y]>120;y+=d)n++;return n};
+ const below=run(b1,1),above=run(b0-1,-1),flip=above>below,wh=Math.max(4,flip?above:below);
+ const yBack=flip?b1:b0,yFront=flip?b0-wh:b1+wh,yb=Math.round(b0+bh*0.65),r=row(yb),lo=pct(r,0.1),hi=pct(r,0.9),th=(lo+hi)/2;
+ let runs=[],s=-1;for(let x=0;x<=W;x++){const dk=x<W&&r[x]<th;if(dk&&s<0)s=x;if(!dk&&s>=0){runs.push([s,x]);s=-1}}
+ const wid=runs.map(q=>q[1]-q[0]).sort((p,q)=>p-q),mw=wid[wid.length>>1]||0;runs=runs.filter(q=>q[1]-q[0]>=mw*0.45&&q[1]-q[0]<=mw*2.2);if(runs.length<5)return null;
+ let C=runs.map(q=>(q[0]+q[1])/2),BW=runs.map(q=>q[1]-q[0]);if(flip){C=C.map(c=>W-c).reverse();BW=BW.reverse()}
+ // groups of two (C# D#) and three (F# G# A#), split where the gap is bigger (E-F and B-C have no black key between them)
+ const gaps=C.slice(1).map((c,i)=>c-C[i]),sg=[...gaps].sort((p,q)=>p-q),small=sg[Math.floor(sg.length*0.25)],big=gaps.map(g=>g>1.45*small),grp=[[0]];
+ for(let i=0;i<gaps.length;i++){if(big[i])grp.push([]);grp[grp.length-1].push(i+1)}
+ const anchor=grp.findIndex((g,i)=>i>0&&i<grp.length-1&&(g.length===2||g.length===3));if(anchor<0)return null;
+ const kind=grp.map((g,i)=>((i-anchor)%2===0)===(grp[anchor].length===2)?2:3);
+ const PC={2:[1,3],3:[6,8,10]},NOM={1:0.9,3:2.1,6:3.86,8:5.0,10:6.14},pts=[];let oct=0;
+ for(let i=0;i<grp.length;i++){if(i>0&&kind[i]===2)oct++;const pcs=PC[kind[i]],g=grp[i],off=i===0&&g.length<pcs.length?pcs.length-g.length:0;
+  g.forEach((ci,j)=>{const pc=pcs[j+off];if(pc!=null)pts.push({x:C[ci],n:7*oct+NOM[pc],pc,oct,w:BW[ci]})})}
+ // a straight-line fit: x = a + w * (position in white keys)
+ const N=pts.length,sx=pts.reduce((p,q)=>p+q.n,0),sy=pts.reduce((p,q)=>p+q.x,0),sxx=pts.reduce((p,q)=>p+q.n*q.n,0),sxy=pts.reduce((p,q)=>p+q.n*q.x,0),w=(N*sxy-sx*sy)/(N*sxx-sx*sx),a0=(sy-w*sx)/N;
+ const err=pts.reduce((p,q)=>p+Math.abs(a0+w*q.n-q.x),0)/N;if(!(w>2)||err>w*0.35)return null;
+ return{W,H,flip,a:a0,w,yBack,yFront,vb:Math.abs(b1-b0)/Math.abs(yFront-yBack),blacks:pts,octs:oct+1,err}}
+// which key (in semitones from the lowest C the keyboard map starts at) is under a point
+function vtKeyAt(K,x,y){if(K.flip){x=K.W-x}const v=(y-K.yBack)/(K.yFront-K.yBack);if(v<-0.25||v>1.35)return null;const u=(x-K.a)/K.w;
+ if(v<K.vb+0.05){for(const b of K.blacks){if(Math.abs(x-b.x)<=Math.max(b.w*0.6,K.w*0.3))return 12*b.oct+b.pc}}
+ const i=Math.floor(u),o=Math.floor(i/7),m=((i%7)+7)%7;return 12*o+[0,2,4,5,7,9,11][m]}
+// MediaPipe hand tracker, loaded from the internet the first time
+async function vtTracker(){if(window.__vtHands)return null;
+ const V=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+ const fs=await V.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+ const opt=d=>({baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:d},runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:0.4,minTrackingConfidence:0.4});
+ try{return await V.HandLandmarker.createFromOptions(fs,opt('GPU'))}catch(e){return await V.HandLandmarker.createFromOptions(fs,opt('CPU'))}}
+// play the video silently and follow the fingertips: [{t, tips:[{x,y,h,f}]}] in the keyboard picture's coordinates
+async function vtTrack(v,hl,W,H){if(window.__vtHands)return window.__vtHands(W,H);
+ const out=[],TIPS=[4,8,12,16,20];v.muted=true;v.currentTime=0;await vtSeek(v,0);v.playbackRate=1;let last=-1,ts=0;
+ await new Promise(done=>{const step=(now,meta)=>{if(!VT.run){done();return}const t=meta?meta.mediaTime:v.currentTime;
+   if(t>last+0.02){last=t;ts=Math.max(ts+1,Math.round(t*1000));try{const r=hl.detectForVideo(v,ts);const tips=[];
+    (r.landmarks||[]).forEach((L,h)=>TIPS.forEach((id,f)=>{const p=L[id];tips.push({x:p.x*W,y:p.y*H,h,f})}));out.push({t,tips})}catch(e){}
+    if(out.length%20===0)vtSay(`Watching your hands: ${fmt(t)} of ${fmt(v.duration)}…`)}
+   if(v.ended||v.currentTime>=v.duration-0.05){done();return}
+   if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(step);else setTimeout(()=>step(performance.now(),null),33)};
+  v.play().then(()=>{if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(step);else step(0,null)}).catch(()=>done())});
+ v.pause();return out}
+// keys under the fingertips in a stretch of time, each with how still the finger was
+function vtKeysAt(K,trk,t0,t1,base){const ks=new Map();for(const fr of trk){if(fr.t<t0)continue;if(fr.t>t1)break;for(const p of fr.tips){const k=vtKeyAt(K,p.x,p.y);if(k!=null)ks.set(k+base,(ks.get(k+base)||0)+1)}}return ks}
+function vtCovered(trk,t0,t1){for(const fr of trk){if(fr.t>=t0&&fr.t<=t1&&fr.tips.length)return true;if(fr.t>t1)break}return false}
+// check each note, choosing the octave and the sound/picture offset that make the most notes agree
+function vtCheck(K,trk,ns){let best=null;
+ for(let base=12;base<=84;base+=12)for(let lag=-0.2;lag<=0.201;lag+=0.04){let c=0,n=0;for(let i=0;i<ns.length;i+=Math.max(1,ns.length>>8)){const o=ns[i];if(!vtCovered(trk,o.s+lag-0.12,o.s+lag+0.06))continue;n++;if(vtKeysAt(K,trk,o.s+lag-0.12,o.s+lag+0.06,base).has(o.n))c++}
+  if(n&&(!best||c>best.c))best={base,lag,c,n}}
+ if(!best)return null;const{base,lag}=best,res=[];
+ for(const o of ns){const a=o.s+lag-0.12,b=o.s+lag+0.06;if(!vtCovered(trk,a,b)){res.push({o,st:'unseen'});continue}const ks=vtKeysAt(K,trk,a,b,base);
+  if(ks.has(o.n)){res.push({o,st:'finger'});continue}if(ks.has(o.n-1)||ks.has(o.n+1)){res.push({o,st:'near'});continue}res.push({o,st:'none'})}
+ // what the notes with no finger are: overtones of a confirmed lower note sounding then, or strays
+ const conf=res.filter(r=>r.st==='finger'||r.st==='near').map(r=>r.o);
+ for(const r of res){if(r.st!=='none')continue;const d=conf.filter(q=>q.s<=r.o.s+0.05&&q.e>=r.o.s).map(q=>r.o.n-q.n);r.why=d.includes(12)?'octave':d.includes(19)?'octave+fifth':d.includes(24)?'two octaves':d.some(x=>x===7||x===28||x===31)?'other overtone':'stray'}
+ return{base,lag,agree:best.c/best.n,res}}
+// keys a finger lands on where the trained model heard a faint start of that note, but too faint for the app to keep it
+function vtMissed(K,trk,chk,ns){const M=modelOut;if(!M||!M.onset)return[];const fps=16000/512,T=M.onset.length/352|0,out=[];
+ for(let k=0;k<88;k++){const p=k+21;for(let f=1;f<T-1;f++){const v=M.onset[f*352+k];if(v<0.08||v<M.onset[(f-1)*352+k]||v<M.onset[(f+1)*352+k])continue;const t=f/fps;
+  if(ns.some(o=>o.n===p&&Math.abs(o.s-t)<0.15))continue;const ks=vtKeysAt(K,trk,t+chk.lag-0.1,t+chk.lag+0.06,chk.base);if(!ks.has(p)||ks.get(p)<2)continue;
+  let e=f+1;while(e<T&&e<f+fps*2&&M.frame[e*352+k]>0.15)e++;out.push({n:p,s:t,e:Math.max(t+0.1,e/fps),v:Math.round(40+60*Math.min(1,v)),src:'finger + faint sound'})}}
+ return out}
+// how well a set of notes matches the checked notes: F1 (both directions), same key and within 80 ms
+function vtF1(ns,ref){const used=new Set();let tp=0;const R=ref.slice().sort((a,b)=>a.s-b.s);for(const o of ns){for(let i=0;i<R.length;i++){const q=R[i];if(used.has(i)||q.n!==o.n||Math.abs(q.s-o.s)>0.08)continue;used.add(i);tp++;break}}
+ const P=tp/(ns.length||1),Rc=tp/(R.length||1);return P+Rc?2*P*Rc/(P+Rc):0}
+async function vtRefine(ref){const k='piano',S=sens[k];if(!S)return null;const f1=()=>vtF1(parts[k]||[],ref),start=f1(),cur={s:S.s,f:S.f,m:FILT.minNote};let best={...cur,sc:start};
+ const tryIt=async(s,f,m)=>{sens[k]={...sens[k],s,f};FILT.minNote=m;redecode(k);await tuSleep(0);const sc=f1();if(sc>best.sc+0.002)best={s,f,m,sc};return sc};
+ for(let pass=0;pass<3;pass++){for(const d of[-0.1,-0.05,0.05,0.1]){await tryIt(tuR2(tuCl(best.s+d,-0.4,0.4)),best.f,best.m);vtSay(`Adjusting the piano settings to match your fingers: ${Math.round(best.sc*100)}/100…`)}
+  for(const d of[-0.1,-0.05,0.05,0.1])await tryIt(best.s,tuR2(tuCl(best.f+d,-0.4,0.4)),best.m);
+  for(const d of[-0.03,-0.015,0.015,0.03])await tryIt(best.s,best.f,tuR2(Math.max(0,Math.min(0.16,best.m+d))))}
+ sens[k]={...sens[k],s:best.s,f:best.f};FILT.minNote=best.m;redecode(k);return{start,end:best.sc,s:best.s,f:best.f,m:best.m,s0:cur.s,f0:cur.f,m0:cur.m}}
+async function vtRun(file){if(VT.run){VT.run=false;return}VT.run=true;$('vtGo').textContent='Stop';$('vtLog').innerHTML='';$('vtCsv').hidden=true;VT.res=null;
+ try{ensureCtx();vtSay('Finding the notes in the sound of '+file.name+'…');setView('piano');await loadFile(file);await tuWait(()=>$('ov').hidden,900000);
+  if(!modelOut){vtSay('The trained model couldn\'t run on this video\'s sound, so there is nothing to check.');return}
+  setView('piano');await tuSleep(300);const ns0=(parts.piano||[]).slice();if(ns0.length<10){vtSay('Hardly any piano notes were found in the sound of this video.');return}
+  const v=document.createElement('video');v.src=URL.createObjectURL(file);v.muted=true;v.playsInline=true;v.preload='auto';
+  await new Promise((ok,no)=>{v.onloadedmetadata=ok;v.onerror=()=>no(new Error('this phone can\'t open the video'))});
+  const W=480,H=Math.max(1,Math.round(480*v.videoHeight/v.videoWidth)),G=await vtBackground(v,W,H,25),K=vtKeyboard(G,W,H);
+  const cv=$('vtCv');cv.width=W;cv.height=H;cv.hidden=false;const g=cv.getContext('2d'),im=g.createImageData(W,H);for(let p=0;p<W*H;p++){im.data[4*p]=im.data[4*p+1]=im.data[4*p+2]=G[p];im.data[4*p+3]=255}g.putImageData(im,0,0);
+  if(!K){vtSay('The keyboard couldn\'t be found in this video. Film from above, with the keyboard running left to right across the picture and the black keys clearly visible.');return}
+  g.strokeStyle='#e5484d';g.lineWidth=2;for(const b of K.blacks){const x=K.flip?W-b.x:b.x;g.beginPath();g.moveTo(x,K.yBack);g.lineTo(x,(K.yBack+K.yFront)/2);g.stroke()}
+  g.strokeStyle='#3e9b4f';g.strokeRect(0,Math.min(K.yBack,K.yFront),W,Math.abs(K.yFront-K.yBack));
+  vtLog(`Keyboard found: about ${K.octs} octaves, ${K.blacks.length} black keys`+(K.flip?' (filmed from the far side)':''),'good');
+  vtSay('Loading the hand tracker…');const hl=await vtTracker();vtSay('Watching your hands…');const trk=await vtTrack(v,hl,W,H);if(!VT.run)throw new Error('stopped');
+  const seen=trk.filter(f=>f.tips.length).length;vtLog(`Hands seen in ${Math.round(100*seen/Math.max(1,trk.length))}% of ${trk.length} frames`);if(seen<20){vtSay('Your hands couldn\'t be followed in this video.');return}
+  const chk=vtCheck(K,trk,ns0);if(!chk){vtSay('The notes and the hands couldn\'t be lined up.');return}
+  const R=chk.res,cnt=s=>R.filter(r=>r.st===s).length,seenN=R.length-cnt('unseen'),why={};for(const r of R)if(r.why)why[r.why]=(why[r.why]||0)+1;
+  vtLog(`Lined up: the keyboard's lowest full octave starts at C${chk.base/12-1}; sound and picture ${Math.round(chk.lag*1000)} ms apart`);
+  vtLog(`${ns0.length} notes found in the sound, ${seenN} while your hands were in view: ${cnt('finger')} with a finger on that key, ${cnt('near')} with a finger on the key next to it, ${cnt('none')} with no finger there`,cnt('none')>seenN*0.25?'bad':'good');
+  if(cnt('none'))vtLog('The notes with no finger: '+Object.entries(why).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`${n} ${k==='stray'?'stray notes':k==='other overtone'?'other overtones of a lower note':'overtones ('+k+' above a note you played)'}`).join(', '));
+  const miss=vtMissed(K,trk,chk,ns0);vtLog(`${miss.length} notes your fingers played that the model heard only faintly and the app left out`);
+  const ref=R.filter(r=>r.st==='finger'||r.st==='near').map(r=>({...r.o,src:'heard + finger'})).concat(miss).sort((a,b)=>a.s-b.s);
+  const unseen=R.filter(r=>r.st==='unseen').map(r=>({...r.o,src:'heard (hands out of view)'}));VT.res=ref.concat(unseen).sort((a,b)=>a.s-b.s);
+  const rf=await vtRefine(ref.concat(unseen));
+  if(rf){vtLog(`Match with your fingers: ${Math.round(rf.start*100)}/100 before, ${Math.round(rf.end*100)}/100 after adjusting`+(rf.end>rf.start+0.005?` (sensitivity ${rf.s0}→${rf.s} calm, ${rf.f0}→${rf.f} busy; shortest note ${rf.m0}→${rf.m} s)`:' (the settings were already the best fit)'),'good');
+   tuSave(songKey,['piano'],{score:Math.round(rf.end*100),start:Math.round(rf.start*100)});vtLog('Saved for this song; piano songs of this type learn from it too.')}
+  $('vtCsv').hidden=false;vtSay('Done. The piano notes for this video now follow what your fingers played.')}
+ catch(e){console.error(e);vtSay(e.message==='stopped'?'Stopped.':'The video tune-up stopped: '+(e.message||e))}
+ finally{VT.run=false;$('vtGo').textContent='Choose a video'}}
+$('vtGo').addEventListener('click',()=>{if(VT.run){VT.run=false;return}$('vtFile').click()});
+$('vtFile').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f)vtRun(f)});
+$('vtCsv').addEventListener('click',()=>{if(!VT.res)return;const nm=p=>['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][p%12]+(Math.floor(p/12)-1);
+ const csv='start_s,end_s,midi,note,velocity,checked_by\n'+VT.res.map(o=>`${o.s.toFixed(3)},${o.e.toFixed(3)},${o.n},${nm(o.n)},${o.v||64},${o.src}`).join('\n');
+ save((songKey||'video')+' checked notes.csv',new Blob([csv],{type:'text/csv'}))});
 
 if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 
