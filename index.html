@@ -159,6 +159,9 @@ label.row em{font-style:normal;color:var(--mute);font-weight:400}
 <p id="sndTxt"></p>
 <p id="polTxt"></p>
 <label class="chk"><input type="checkbox" id="pFill" checked> Polished: fill missing passages by listening to the song</label>
+<label class="row"><span>Keyboard timing <em id="dispOffV">on time</em></span><input type="range" id="dispOff" min="-300" max="300" step="10" value="0"></label>
+<label class="chk"><input type="checkbox" id="heldShow" checked> Keyboard: keep keys lightly lit while their note still rings in the recording</label>
+<label class="chk"><input type="checkbox" id="rePress" checked> Don't repeat a key that is still ringing unless it is clearly struck again</label>
 <label class="row"><span>Loudness of each note <em id="dynV"></em></span><select id="dyn"><option value="even" selected>Even (as before)</option><option value="rec">As in the recording (try it)</option></select></label>
 <label class="row"><span>Original recording volume <em id="orgV"></em></span><input id="org" type="range" min="0" max="1" step="0.05" value="0"></label>
 <label class="row">Fall speed<select id="look"><option value="4">Slow</option><option value="2.6" selected>Normal</option><option value="1.6">Fast</option></select></label>
@@ -681,7 +684,7 @@ if(PRE[k].tun)assignFrets(ns,PRE[k].tun);
 const ki=k==='drums'?null:findKey(ns);
 if(k==='drums'){const c={};for(const o of ns)c[o.d]=(c[o.d]||0)+1;mInfo[k]=DRUMS.filter(d=>c[d.k]).map(d=>d.label+' '+c[d.k]).join(', ')+(tp?'. Beat ≈ '+Math.round(60/tp)+' bpm.':'.')}
 else mInfo[k]=(ki&&ns.length?'Detected key: '+ki.name+'. ':'')+(tp?'Beat ≈ '+Math.round(60/tp)+' bpm.':'');
-if(k==='guitar'&&G5K&&modelOut===g5For)guitarTones(ns);parts[k]=ns;noteDyn(k,ns);if(st.preset===k){notes=ns;syncModel();applyPolish()}}
+if(k!=='drums'&&k!=='voice'&&$('rePress')&&$('rePress').checked){for(const o of ns)if(o.v0==null)o.v0=o.v;ns=keepOn(ns)}if(k==='guitar'&&G5K&&modelOut===g5For)guitarTones(ns);parts[k]=ns;noteDyn(k,ns);if(st.preset===k){notes=ns;syncModel();applyPolish()}}
 function syncModel(){const k=st.preset;if(!mParts.has(k))return;
 $('mdlTxt').textContent=(k==='drums'?'Kick, snare, hi-hat, toms and crash found by the trained model.':'Notes found by the trained model.')+(engMode==='js'?' This device ran it in slower compatibility mode.':'');
 const lab=v=>{const n=Math.round(v*20);return n===0?'0':(n>0?'+'+n:'−'+(-n))};$('sensS').value=sens[k].s;$('sensF').value=sens[k].f;$('sensSV').textContent=lab(sens[k].s);$('sensFV').textContent=lab(sens[k].f);
@@ -889,6 +892,9 @@ const r=k==='drums'?polishDrums(src):polishPitched(src,k);polCache[k]={src,out:r
 function applyPolish(keepTxt){const k=st.preset;notes=polishOn&&parts[k]?polishedFor(k):(parts[k]||notes||[]);if(k==='voice'&&vLine>=0)notes=notes.filter(o=>(o.line||0)===vLine);if(k==='guitar'&&gSel)notes=notes.filter(o=>o.g===gSel);showLines();showGLines();
 if(polishOn&&parts[k]){const i=polInfo[k]||{};$('polTxt').textContent='Polished: '+[i.removed?i.removed+' stray note'+(i.removed>1?'s':'')+' removed':'',i.added?i.added+' missed hit'+(i.added>1?'s':'')+' filled in':'',i.joined?'notes joined and held smoothly':'',i.flow?i.flow+' note'+(i.flow>1?'s':'')+' added in '+(i.rep+i.chord)+' gap'+(i.rep+i.chord>1?'s':'')+' by listening to the song (shown faded)':''].filter(Boolean).join(', ')+'. Note timing is unchanged.'}
 else $('polTxt').textContent='';lastT=au.currentTime||0;stats();if(SH.on){clearTimeout(SH.tm);SH.tm=setTimeout(shRender,150)}}
+$('dispOff').addEventListener('input',e=>{const v=+e.target.value;$('dispOffV').textContent=v===0?'on time':Math.abs(v)+' ms '+(v<0?'later (if keys light before you hear the note)':'earlier (if keys light after you hear the note)');try{localStorage.setItem('nc_dispOff',v)}catch(_){}});
+try{const v=+localStorage.getItem('nc_dispOff');if(v){$('dispOff').value=v;$('dispOff').dispatchEvent(new Event('input'))}}catch(_){}
+$('rePress').addEventListener('change',()=>{for(const k in parts)if(k!=='drums'&&k!=='voice')redecode(k)});
 $('dyn').addEventListener('change',()=>{for(const k in parts)noteDyn(k,parts[k])});
 $('pFill').addEventListener('change',()=>{for(const k in polCache)delete polCache[k];if(polishOn)applyPolish()});
 $('polBtn').addEventListener('click',()=>{polishOn=!polishOn;if(polishOn)fillLoad();const b=$('polBtn');b.textContent='Polished: '+(polishOn?'on':'off');b.setAttribute('aria-pressed',polishOn);
@@ -1114,6 +1120,29 @@ const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=4800;cons
 // app's own sample for that key is (the samples differ by register), so the balance between low and high notes, and soft and
 // strong notes, follows the original.
 const SLVL={};
+// attack strength over time: how much the whole spectrum jumps up at each frame (a struck key makes a broadband jump;
+// a note that is just ringing on does not)
+let FLX=null;
+function fluxAt(t){if(!spec||!frames)return 0;if(!FLX||FLX.n!==frames){const v=new Float32Array(frames),hi=Math.min(MAXB,Math.round(4000/(SR/N)));
+  for(let f=1;f<frames;f++){let d=0;const a=f*MAXB,b=a-MAXB;for(let k=2;k<hi;k++){const x=Math.log(spec[a+k]+1e-4)-Math.log(spec[b+k]+1e-4);if(x>0)d+=x}v[f]=d}
+  const srt=Array.from(v).sort((p,q)=>p-q),med=srt[srt.length>>1],iqr=(srt[Math.floor(srt.length*0.75)]-srt[Math.floor(srt.length*0.25)])||1;for(let f=0;f<frames;f++)v[f]=(v[f]-med)/iqr;FLX={n:frames,v}}
+ const f=Math.round(t*FPS);let m=-9;for(let i=Math.max(1,f-2);i<=Math.min(frames-1,f+2);i++)m=Math.max(m,FLX.v[i]);return m}
+// A key found again while that same key is still sounding, with no new strike in the recording (no broadband jump, and the
+// model was not sure of a new attack), is the same note ringing on: join it to the one before instead of showing a fresh press.
+let KEEPON=0;
+function keepOn(ns){if(!spec||!frames||!ns||ns.length<2)return ns;const last={},out=[];let joined=0;
+ for(const o of ns){if(!o.n){out.push(o);continue}const p=last[o.n];
+  if(p&&o.s>p.s&&o.s-p.e<0.2){const sure=((o.v0!=null?o.v0:o.v)-35)/92;if(sure<0.7&&fluxAt(o.s)<1.5){p.e=Math.max(p.e,o.e);joined++;continue}}
+  out.push(o);last[o.n]=o}
+ KEEPON=joined;return out}
+// How long a note keeps sounding in the recording after its key is released (for the display only): follow its pitch's
+// level until it has dropped 20 dB below the start, rises again (another note), the same key is struck again, or 6 s.
+const HELDT=new WeakMap();
+function heldEnd(o,ns){if(HELDT.has(o))return HELDT.get(o);let end=o.e;
+ if(spec&&frames&&o.n){const bw=SR/N,f0=440*2**((o.n-69)/12),L=f=>lvlAt(b=>spec[f*MAXB+b],bw,f0),fa=Math.round((o.s+0.06)*FPS),pk=Math.max(L(Math.min(frames-1,fa)),1e-9);
+  const again=(ns||[]).find(q=>q!==o&&q.n===o.n&&q.s>o.s+0.02),stop=Math.min(again?again.s:1e9,o.s+6);let f=Math.round(o.e*FPS),prev=1e9,up=0;
+  for(;f<frames&&f/FPS<stop;f++){const v=L(f);if(v<pk*0.1)break;if(v>prev*1.15){if(++up>=2)break}else up=0;prev=v}end=Math.max(o.e,Math.min(stop,f/FPS))}
+ HELDT.set(o,end);return end}
 
 function lvlAt(get,bw,f0){let e=0;[1,0.5,0.33].forEach((w,h)=>{const b=Math.round((h+1)*f0/bw);if(b>=2&&b<MAXB-1)e+=w*Math.max(get(b-1),get(b),get(b+1))});return e}
 function sampLvl(key,n){const S=SP.buf[key];if(!S)return null;const I=S.info,c=SLVL[key]||(SLVL[key]={});let j=0;for(let i=1;i<I.notes.length;i++)if(Math.abs(I.notes[i]-n)<Math.abs(I.notes[j]-n))j=i;
@@ -1510,7 +1539,7 @@ const z=await blobZip(fs);done();let data=z;try{if(dl)data=new Uint8Array(await 
 $('glines').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;gSel=b.dataset.g||null;applyPolish();stats();lastT=au.currentTime||0});
 $('vsnd').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='vDl'){vDownload();return}
 const on=b.dataset.m==='1';ensureCtx();if(on&&!await vSeparate()){vBar();return}VS.on=on;vRoute(true);vBar()});
-window.__vs={get VS(){return VS},gdrive(){const ns=parts.guitar||[];return ns.map(o=>({s:o.s,d:gDrive(o,ns)}))},g5k(a,b){if(!G5K)return null;const K=G5K,m=new Array(K.nk).fill(0);let c=0;for(let f=Math.floor(a*MFPS);f<Math.min(K.T,b*MFPS);f++){for(let q=0;q<K.nk;q++)m[q]+=K.kinds[f*K.nk+q];c++}return m.map(x=>+(x/Math.max(1,c)).toFixed(3))},vprints(){const ns=parts.voice||[];return ns.map(o=>({n:o.n,s:o.s,e:o.e,line:o.line,vp:voicePrint(o,ns)}))},polish(k){delete polCache[k];return polishedFor(k)},async fillReady(){await fillLoad();return !!FILL.W},fillDone:()=>FILL.res,vels:k=>(parts[k]||[]).map(o=>[o.n,o.v,o.v0]),attackDbg:k=>{const P=parts[k]||[];return P.map(o=>{const f0=440*2**((o.n-69)/12),bw=SR/N,L=t=>{const f=Math.max(0,Math.min(frames-1,Math.round(t*FPS)));return lvlAt(b=>spec[f*MAXB+b],bw,f0)};return[o.n,+o.s.toFixed(2),o.v,o.v0,+(L(o.s+0.08)/(L(o.s-0.1)+1e-9)).toFixed(2)]})},dynDbg:k=>{const key=kindFor(k),P=parts[k]||[];return{key,loaded:!!SP.buf[key],rows:P.slice(0,14).map(o=>[o.n,+o.s.toFixed(2),o.v,o.v0,+((origLvl(o)||0)*1e3).toFixed(3),+((sampLvl(key,o.n)||0)*1e3).toFixed(3)])}},setPart(k,ns){parts[k]=ns},info2:k=>polInfo[k],tempo:()=>shTempo(),vNames,vSeparate,sepEnsure,sepAllKeys,info:()=>({n:(parts.voice||[]).length,lines:vCount,names:vNames(),bar:!$('vsnd').hidden,cur:VS.cur,muted:au.muted,txt:$('vsTxt').textContent}),setVoice(ns,c){parts.voice=ns;vCount=c;if(st.preset==='voice'){notes=ns;applyPolish()}}};
+window.__vs={get VS(){return VS},gdrive(){const ns=parts.guitar||[];return ns.map(o=>({s:o.s,d:gDrive(o,ns)}))},g5k(a,b){if(!G5K)return null;const K=G5K,m=new Array(K.nk).fill(0);let c=0;for(let f=Math.floor(a*MFPS);f<Math.min(K.T,b*MFPS);f++){for(let q=0;q<K.nk;q++)m[q]+=K.kinds[f*K.nk+q];c++}return m.map(x=>+(x/Math.max(1,c)).toFixed(3))},vprints(){const ns=parts.voice||[];return ns.map(o=>({n:o.n,s:o.s,e:o.e,line:o.line,vp:voicePrint(o,ns)}))},polish(k){delete polCache[k];return polishedFor(k)},async fillReady(){await fillLoad();return !!FILL.W},fillDone:()=>FILL.res,keepOn:()=>KEEPON,strikes:k=>(parts[k]||[]).map(o=>[o.n,+o.s.toFixed(2),+fluxAt(o.s).toFixed(2),o.v0!=null?o.v0:o.v]),vels:k=>(parts[k]||[]).map(o=>[o.n,o.v,o.v0]),attackDbg:k=>{const P=parts[k]||[];return P.map(o=>{const f0=440*2**((o.n-69)/12),bw=SR/N,L=t=>{const f=Math.max(0,Math.min(frames-1,Math.round(t*FPS)));return lvlAt(b=>spec[f*MAXB+b],bw,f0)};return[o.n,+o.s.toFixed(2),o.v,o.v0,+(L(o.s+0.08)/(L(o.s-0.1)+1e-9)).toFixed(2)]})},dynDbg:k=>{const key=kindFor(k),P=parts[k]||[];return{key,loaded:!!SP.buf[key],rows:P.slice(0,14).map(o=>[o.n,+o.s.toFixed(2),o.v,o.v0,+((origLvl(o)||0)*1e3).toFixed(3),+((sampLvl(key,o.n)||0)*1e3).toFixed(3)])}},setPart(k,ns){parts[k]=ns},info2:k=>polInfo[k],tempo:()=>shTempo(),vNames,vSeparate,sepEnsure,sepAllKeys,info:()=>({n:(parts.voice||[]).length,lines:vCount,names:vNames(),bar:!$('vsnd').hidden,cur:VS.cur,muted:au.muted,txt:$('vsTxt').textContent}),setVoice(ns,c){parts.voice=ns;vCount=c;if(st.preset==='voice'){notes=ns;applyPolish()}}};
 function voiceDup(t0,L){const v=(parts.voice||[]).filter(o=>o.s>=t0&&o.s<t0+L);if(!v.length)return 1;const o=[];for(const k of mParts)if(k!=='drums')for(const n of parts[k]||[])if(n.s>=t0-0.1&&n.s<t0+L+0.1)o.push(n);
 let d=0;for(const n of v)if(o.some(m=>Math.abs(m.s-n.s)<0.06&&(m.n-n.n)%12===0))d++;return d/v.length}
 window.nc={_parts:()=>parts,render:ncRenderParts,state:ncState,set:ncSet,notes:ncNotes,ready:()=>$('ov').hidden&&!!modelOut};
@@ -1574,6 +1603,7 @@ for(let i=a;i<ns.length&&ns[i].s<=t;i++){const o=ns[i];if(o.d)drumVoice(o.d,o.v)
 else for(let i=firstAfter(lastT);i<notes.length&&notes[i].s<=t;i++){const o=notes[i];if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,undefined,o)}lastT=t}}else lastT=t;
 $('time').textContent=fmt(t)+' / '+fmt(dur);if(document.activeElement!==$('seek'))$('seek').value=t;
 if(!W)return;
+if(!au.paused){const off=+($('dispOff')?$('dispOff').value:0)/1000;t=Math.max(0,t+off*(au.playbackRate||1))}   // keyboard timing: show the picture a little earlier or later
 g.setTransform(dpr,0,0,dpr,0,0);
 const V=PRE[st.preset].view;if(V==='strings'){drawStrings(t);return}if(V==='drums'){drawDrums(t);return}
 let lo=48,hi=83;
@@ -1587,17 +1617,19 @@ g.fillStyle='rgba(255,255,255,.06)';for(let n=lo;n<=hi;n++)if(n%12===0)g.fillRec
 const act={};
 g.save();g.beginPath();g.rect(0,0,W,kbT);g.clip();
 g.font='600 11px Inter,sans-serif';g.textAlign='center';
-const RP=repIndex(notes);
-for(const o of notes){if(o.s>t+look)break;if(o.e<t-0.05)continue;const k=kx[o.n];if(!k)continue;
-if(o.s<=t&&o.e>t)act[o.n]=o;
+const RP=repIndex(notes),HS=$('heldShow')&&$('heldShow').checked,held={};
+for(const o of notes){if(o.s>t+look)break;const he=HS?heldEnd(o,notes):o.e;if(he<t-0.05)continue;const k=kx[o.n];if(!k)continue;
+if(o.s<=t&&o.e>t)act[o.n]=o;else if(HS&&o.e<=t&&he>t&&!act[o.n])held[o.n]=o;
+if(HS&&he>o.e+0.05){const ya=kbT-(o.e-t)*pps,yb=kbT-(he-t)*pps;g.globalAlpha=0.28;g.fillStyle=o.n<split?'#5cb8ff':'#ff8a5c';rr(k[0]+k[1]*0.3,yb,k[1]*0.4,Math.max(2,ya-yb),2);g.globalAlpha=1}
+if(o.e<t-0.05)continue;
 const y1=kbT-(o.s-t)*pps,y0=kbT-(o.e-t)*pps,left=o.n<split;
 g.fillStyle=shadeCol(left?(BLK[o.n%12]?'#2f8fd6':'#5cb8ff'):(BLK[o.n%12]?'#e2643a':'#ff8a5c'),(RP.get(o)||0)%2?-0.28:0);
 if(o.fill)g.globalAlpha=0.5;rr(k[0]+1,y0,k[1]-2,Math.max(3,y1-y0-1),4);g.globalAlpha=1;
 if(showN&&k[1]>=16&&y1-y0>18&&y1>14){g.fillStyle='#2a0915';g.fillText(NAMES[o.n%12],k[0]+k[1]/2,Math.min(y1,kbT)-6)}}
 g.restore();
-for(let n=lo;n<=hi;n++){if(BLK[n%12])continue;const[x,w]=kx[n];g.fillStyle=act[n]?keyCol(act[n],n<split?'#5cb8ff':'#ff8a5c',RP,t):'#f7f0e6';g.fillRect(x+0.5,kbT,w-1,kbH-2);
+for(let n=lo;n<=hi;n++){if(BLK[n%12])continue;const[x,w]=kx[n];g.fillStyle=act[n]?keyCol(act[n],n<split?'#5cb8ff':'#ff8a5c',RP,t):held[n]?shadeCol(n<split?'#5cb8ff':'#ff8a5c',0.62):'#f7f0e6';g.fillRect(x+0.5,kbT,w-1,kbH-2);
 if(showN&&n%12===0&&w>=14){g.fillStyle='#8a7a70';g.font='500 '+Math.min(11,w*0.45)+'px Inter,sans-serif';g.textAlign='center';g.fillText(nm(n),x+w/2,H-8)}}
-for(let n=lo;n<=hi;n++){if(!BLK[n%12])continue;const[x,w]=kx[n];g.fillStyle=act[n]?keyCol(act[n],n<split?'#2f8fd6':'#e2643a',RP,t):'#1d1214';g.fillRect(x,kbT,w,kbH*0.62)}
+for(let n=lo;n<=hi;n++){if(!BLK[n%12])continue;const[x,w]=kx[n];g.fillStyle=act[n]?keyCol(act[n],n<split?'#2f8fd6':'#e2643a',RP,t):held[n]?shadeCol(n<split?'#2f8fd6':'#e2643a',-0.45):'#1d1214';g.fillRect(x,kbT,w,kbH*0.62)}
 g.fillStyle='#e8553a';g.fillRect(0,kbT-3,W,3);
 }
 function lanesBg(n,kbT){g.fillStyle='#2a0915';g.fillRect(0,0,W,H);const lw=W/n;g.fillStyle='rgba(255,255,255,.05)';for(let i=1;i<n;i++)g.fillRect(i*lw,0,1,kbT);return lw}
