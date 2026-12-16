@@ -159,6 +159,7 @@ label.row em{font-style:normal;color:var(--mute);font-weight:400}
 <p id="sndTxt"></p>
 <p id="polTxt"></p>
 <label class="chk"><input type="checkbox" id="pFill" checked> Polished: fill missing passages by listening to the song</label>
+<label class="row"><span>Loudness of each note <em id="dynV"></em></span><select id="dyn"><option value="rec" selected>As in the recording</option><option value="even">Even (as before)</option></select></label>
 <label class="row"><span>Original recording volume <em id="orgV"></em></span><input id="org" type="range" min="0" max="1" step="0.05" value="0"></label>
 <label class="row">Fall speed<select id="look"><option value="4">Slow</option><option value="2.6" selected>Normal</option><option value="1.6">Fast</option></select></label>
 <label class="row">Left / right hand split<select id="split"><option value="48">C3</option><option value="55">G3</option><option value="60" selected>C4 (middle C)</option><option value="67">G4</option></select></label>
@@ -680,7 +681,7 @@ if(PRE[k].tun)assignFrets(ns,PRE[k].tun);
 const ki=k==='drums'?null:findKey(ns);
 if(k==='drums'){const c={};for(const o of ns)c[o.d]=(c[o.d]||0)+1;mInfo[k]=DRUMS.filter(d=>c[d.k]).map(d=>d.label+' '+c[d.k]).join(', ')+(tp?'. Beat ≈ '+Math.round(60/tp)+' bpm.':'.')}
 else mInfo[k]=(ki&&ns.length?'Detected key: '+ki.name+'. ':'')+(tp?'Beat ≈ '+Math.round(60/tp)+' bpm.':'');
-if(k==='guitar'&&G5K&&modelOut===g5For)guitarTones(ns);parts[k]=ns;if(st.preset===k){notes=ns;syncModel();applyPolish()}}
+if(k==='guitar'&&G5K&&modelOut===g5For)guitarTones(ns);parts[k]=ns;noteDyn(k,ns);if(st.preset===k){notes=ns;syncModel();applyPolish()}}
 function syncModel(){const k=st.preset;if(!mParts.has(k))return;
 $('mdlTxt').textContent=(k==='drums'?'Kick, snare, hi-hat, toms and crash found by the trained model.':'Notes found by the trained model.')+(engMode==='js'?' This device ran it in slower compatibility mode.':'');
 const lab=v=>{const n=Math.round(v*20);return n===0?'0':(n>0?'+'+n:'−'+(-n))};$('sensS').value=sens[k].s;$('sensF').value=sens[k].f;$('sensSV').textContent=lab(sens[k].s);$('sensFV').textContent=lab(sens[k].f);
@@ -888,6 +889,7 @@ const r=k==='drums'?polishDrums(src):polishPitched(src,k);polCache[k]={src,out:r
 function applyPolish(keepTxt){const k=st.preset;notes=polishOn&&parts[k]?polishedFor(k):(parts[k]||notes||[]);if(k==='voice'&&vLine>=0)notes=notes.filter(o=>(o.line||0)===vLine);if(k==='guitar'&&gSel)notes=notes.filter(o=>o.g===gSel);showLines();showGLines();
 if(polishOn&&parts[k]){const i=polInfo[k]||{};$('polTxt').textContent='Polished: '+[i.removed?i.removed+' stray note'+(i.removed>1?'s':'')+' removed':'',i.added?i.added+' missed hit'+(i.added>1?'s':'')+' filled in':'',i.joined?'notes joined and held smoothly':'',i.flow?i.flow+' note'+(i.flow>1?'s':'')+' added in '+(i.rep+i.chord)+' gap'+(i.rep+i.chord>1?'s':'')+' by listening to the song (shown faded)':''].filter(Boolean).join(', ')+'. Note timing is unchanged.'}
 else $('polTxt').textContent='';lastT=au.currentTime||0;stats();if(SH.on){clearTimeout(SH.tm);SH.tm=setTimeout(shRender,150)}}
+$('dyn').addEventListener('change',()=>{for(const k in parts)noteDyn(k,parts[k])});
 $('pFill').addEventListener('change',()=>{for(const k in polCache)delete polCache[k];if(polishOn)applyPolish()});
 $('polBtn').addEventListener('click',()=>{polishOn=!polishOn;if(polishOn)fillLoad();const b=$('polBtn');b.textContent='Polished: '+(polishOn?'on':'off');b.setAttribute('aria-pressed',polishOn);
 if(revSend)revSend.gain.value=polishOn?0.22:0;applyPolish()});
@@ -1107,6 +1109,26 @@ let CRN=null;function crunchIn(){if(CRN&&CRN.context===ctx)return CRN;const ws=c
 // a compressor before the drive holds the note up as it fades (the longer sustain of a driven amp), then a speaker-cabinet filter
 const cp=ctx.createDynamicsCompressor();cp.threshold.value=-34;cp.knee.value=8;cp.ratio.value=8;cp.attack.value=0.004;cp.release.value=0.3;const pre=ctx.createGain();pre.gain.value=1.8;
 const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=4800;const g=ctx.createGain();g.gain.value=0.5;cp.connect(pre).connect(ws).connect(lp).connect(g).connect(master);CRN=cp;return cp}
+// Loudness of each note, as in the recording. The trained model's confidence is not loudness (bass notes are heard very surely,
+// so they all came out loud). Instead: how loud the note really is in the recording just after it starts, divided by how loud the
+// app's own sample for that key is (the samples differ by register), so the balance between low and high notes, and soft and
+// strong notes, follows the original.
+const SLVL={};
+function lvlAt(get,bw,f0){let e=0;[1,0.5,0.33].forEach((w,h)=>{const b=Math.round((h+1)*f0/bw);if(b>=2&&b<MAXB-1)e+=w*Math.max(get(b-1),get(b),get(b+1))});return e}
+function sampLvl(key,n){const S=SP.buf[key];if(!S)return null;const I=S.info,c=SLVL[key]||(SLVL[key]={});let j=0;for(let i=1;i<I.notes.length;i++)if(Math.abs(I.notes[i]-n)<Math.abs(I.notes[j]-n))j=i;
+ if(c[j]==null){const x=S.b.getChannelData(0),sr=S.b.sampleRate,L=Math.round(N*sr/SR),a=Math.round((j*I.slot+S.delay+I.onsets[j]+0.01)*sr),f0=440*2**((I.notes[j]-69)/12);let ws=0;
+  const mag=hz=>{let re=0,im=0;const w=2*Math.PI*hz/sr;for(let i=0;i<L;i++){const v=(x[a+i]||0)*(0.5-0.5*Math.cos(2*Math.PI*i/L));re+=v*Math.cos(w*i);im-=v*Math.sin(w*i)}return Math.hypot(re,im)};
+  for(let i=0;i<L;i++)ws+=0.5-0.5*Math.cos(2*Math.PI*i/L);let e=0;[1,0.5,0.33].forEach((w,h)=>{const hz=(h+1)*f0;if(hz<sr/2)e+=w*mag(hz)});c[j]=e/ws}
+ return c[j]}
+function origLvl(o){if(!spec||!frames)return null;let ws=0;for(let i=0;i<N;i++)ws+=win[i];const f0=440*2**((o.n-69)/12),bw=SR/N,fa=Math.round((o.s+0.08)*FPS);let best=0;
+ for(let f=fa;f<=Math.min(frames-1,fa+2);f++)best=Math.max(best,lvlAt(b=>spec[f*MAXB+b],bw,f0));return best/ws}
+async function noteDyn(k,ns){if(k==='drums'||!ns||!ns.length)return;for(const o of ns)if(o.v0==null)o.v0=o.v;
+ const el=$('dynV');if(!$('dyn')||$('dyn').value!=='rec'){for(const o of ns)o.v=o.v0;if(el)el.textContent='';return}
+ const key=kindFor(k);if(key==null||key==='drums')return;if(!SP.buf[key]){spLoad(key);try{await SP.pend[key]}catch(e){}if(!SP.buf[key]||parts[k]!==ns)return}
+ const TT=TUNE[k]||TUNE_DEF(''),vx=TT.vx||1.6,r=[];for(const o of ns){if(!o.n)continue;const a=origLvl(o),b=sampLvl(o.kind!=null&&k==='guitar'?o.kind:key,o.n);if(a!=null&&b)r.push([o,a/b])}
+ if(r.length<4)return;const srt=r.map(x=>x[1]).sort((p,q)=>p-q),ref=srt[Math.floor(srt.length*0.9)]||1;   // the loudest notes (90th percentile) play at 120
+ for(const[o,x]of r){const amp=Math.max(1e-6,x/ref);o.v=Math.max(14,Math.min(127,Math.round(120*Math.pow(amp,1/vx))))}
+ delete polCache[k];if(el)el.textContent='(soft and strong notes, and low and high notes, balanced as in the recording)'}
 function playSample(key,n,d,vel,kk,dest){const S=SP.buf[key];if(!S)return false;const I=S.info,t=ctx.currentTime+TAT;
 let j=0;for(let i=1;i<I.notes.length;i++)if(Math.abs(I.notes[i]-n)<Math.abs(I.notes[j]-n))j=i;
 const rate=2**((n-I.notes[j])/12),st=j*I.slot+S.delay+I.onsets[j],src=ctx.createBufferSource(),gn=ctx.createGain();
@@ -1487,7 +1509,7 @@ const z=await blobZip(fs);done();let data=z;try{if(dl)data=new Uint8Array(await 
 $('glines').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;gSel=b.dataset.g||null;applyPolish();stats();lastT=au.currentTime||0});
 $('vsnd').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='vDl'){vDownload();return}
 const on=b.dataset.m==='1';ensureCtx();if(on&&!await vSeparate()){vBar();return}VS.on=on;vRoute(true);vBar()});
-window.__vs={get VS(){return VS},gdrive(){const ns=parts.guitar||[];return ns.map(o=>({s:o.s,d:gDrive(o,ns)}))},g5k(a,b){if(!G5K)return null;const K=G5K,m=new Array(K.nk).fill(0);let c=0;for(let f=Math.floor(a*MFPS);f<Math.min(K.T,b*MFPS);f++){for(let q=0;q<K.nk;q++)m[q]+=K.kinds[f*K.nk+q];c++}return m.map(x=>+(x/Math.max(1,c)).toFixed(3))},vprints(){const ns=parts.voice||[];return ns.map(o=>({n:o.n,s:o.s,e:o.e,line:o.line,vp:voicePrint(o,ns)}))},polish(k){delete polCache[k];return polishedFor(k)},async fillReady(){await fillLoad();return !!FILL.W},fillDone:()=>FILL.res,setPart(k,ns){parts[k]=ns},info2:k=>polInfo[k],tempo:()=>shTempo(),vNames,vSeparate,sepEnsure,sepAllKeys,info:()=>({n:(parts.voice||[]).length,lines:vCount,names:vNames(),bar:!$('vsnd').hidden,cur:VS.cur,muted:au.muted,txt:$('vsTxt').textContent}),setVoice(ns,c){parts.voice=ns;vCount=c;if(st.preset==='voice'){notes=ns;applyPolish()}}};
+window.__vs={get VS(){return VS},gdrive(){const ns=parts.guitar||[];return ns.map(o=>({s:o.s,d:gDrive(o,ns)}))},g5k(a,b){if(!G5K)return null;const K=G5K,m=new Array(K.nk).fill(0);let c=0;for(let f=Math.floor(a*MFPS);f<Math.min(K.T,b*MFPS);f++){for(let q=0;q<K.nk;q++)m[q]+=K.kinds[f*K.nk+q];c++}return m.map(x=>+(x/Math.max(1,c)).toFixed(3))},vprints(){const ns=parts.voice||[];return ns.map(o=>({n:o.n,s:o.s,e:o.e,line:o.line,vp:voicePrint(o,ns)}))},polish(k){delete polCache[k];return polishedFor(k)},async fillReady(){await fillLoad();return !!FILL.W},fillDone:()=>FILL.res,vels:k=>(parts[k]||[]).map(o=>[o.n,o.v,o.v0]),dynDbg:k=>{const key=kindFor(k),P=parts[k]||[];return{key,loaded:!!SP.buf[key],rows:P.slice(0,14).map(o=>[o.n,+o.s.toFixed(2),o.v,o.v0,+((origLvl(o)||0)*1e3).toFixed(3),+((sampLvl(key,o.n)||0)*1e3).toFixed(3)])}},setPart(k,ns){parts[k]=ns},info2:k=>polInfo[k],tempo:()=>shTempo(),vNames,vSeparate,sepEnsure,sepAllKeys,info:()=>({n:(parts.voice||[]).length,lines:vCount,names:vNames(),bar:!$('vsnd').hidden,cur:VS.cur,muted:au.muted,txt:$('vsTxt').textContent}),setVoice(ns,c){parts.voice=ns;vCount=c;if(st.preset==='voice'){notes=ns;applyPolish()}}};
 function voiceDup(t0,L){const v=(parts.voice||[]).filter(o=>o.s>=t0&&o.s<t0+L);if(!v.length)return 1;const o=[];for(const k of mParts)if(k!=='drums')for(const n of parts[k]||[])if(n.s>=t0-0.1&&n.s<t0+L+0.1)o.push(n);
 let d=0;for(const n of v)if(o.some(m=>Math.abs(m.s-n.s)<0.06&&(m.n-n.n)%12===0))d++;return d/v.length}
 window.nc={_parts:()=>parts,render:ncRenderParts,state:ncState,set:ncSet,notes:ncNotes,ready:()=>$('ov').hidden&&!!modelOut};
