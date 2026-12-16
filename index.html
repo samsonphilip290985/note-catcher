@@ -1095,7 +1095,9 @@ for(let i=0;i<info.notes.length;i++){const st=Math.round((i*info.slot+delay+info
 let best=le0,bv=cost(ls,le0);if(le0+R+W<x.length)for(let c=le0-R;c<le0+R;c++){const v=cost(ls,c);if(v<bv){bv=v;best=c}}loops.push([ls/sr,best/sr])}}
 SP.buf[key]={b,info,delay,loops}}catch(e){}finally{delete SP.pend[key]}})()}
 let CRN=null;function crunchIn(){if(CRN&&CRN.context===ctx)return CRN;const ws=ctx.createWaveShaper(),c=new Float32Array(1024);for(let i=0;i<1024;i++){const x=i/511.5-1;c[i]=Math.tanh(3*x)/Math.tanh(3)}ws.curve=c;ws.oversample='2x';
-const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=5500;const g=ctx.createGain();g.gain.value=0.55;ws.connect(lp).connect(g).connect(master);CRN=ws;return ws}
+// a compressor before the drive holds the note up as it fades (the longer sustain of a driven amp), then a speaker-cabinet filter
+const cp=ctx.createDynamicsCompressor();cp.threshold.value=-34;cp.knee.value=8;cp.ratio.value=8;cp.attack.value=0.004;cp.release.value=0.3;const pre=ctx.createGain();pre.gain.value=1.8;
+const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=4800;const g=ctx.createGain();g.gain.value=0.5;cp.connect(pre).connect(ws).connect(lp).connect(g).connect(master);CRN=cp;return cp}
 function playSample(key,n,d,vel,kk,dest){const S=SP.buf[key];if(!S)return false;const I=S.info,t=ctx.currentTime+TAT;
 let j=0;for(let i=1;i<I.notes.length;i++)if(Math.abs(I.notes[i]-n)<Math.abs(I.notes[j]-n))j=i;
 const rate=2**((n-I.notes[j])/12),st=j*I.slot+S.delay+I.onsets[j],src=ctx.createBufferSource(),gn=ctx.createGain();
@@ -1119,17 +1121,18 @@ $('sndTxt').textContent=k!=='drums'&&kindAuto[k]!=null&&!kindSel[k]?'Picked by t
 spLoad(kindFor(k))}
 $('snd').addEventListener('change',e=>{kindSel[st.preset]=e.target.value;sndOptions();setEq()});
 // Round 5 (guitar training) is used for guitar only: the first time the guitar is shown, it runs on the song and its guitar notes replace round 4's.
-const MAN5={"offsets":[0,232,464,896,944,21680,21728,63200,63296,2164544,2164928,2607296,2607680,3050048,3050432,3492800,3493184,3935552,3935936,4378304,4378688,4821056,4821440,4959680,4960040,5219112,5219464,5228680],"dilations":[1,2,4,8,1,2],"total":5228704,"kinds":21,"kinds_pad":24},MODEL5_URL='nc_model_weights_v5_#.json',MODEL5_PARTS=4,MODEL5_BYTES=13943376;
+const MAN5={"offsets":[0,232,464,896,944,21680,21728,63200,63296,2164544,2164928,2607296,2607680,3050048,3050432,3492800,3493184,3935552,3935936,4378304,4378688,4821056,4821440,4959680,4960040,5219112,5219464,5228680],"dilations":[1,2,4,8,1,2],"total":5228704,"kinds":21,"kinds_pad":24},MODEL5_URL='nc_model_weights_v6_#.json',MODEL5_PARTS=4,MODEL5_BYTES=13943376;
 let MW5=null,g5For=null,g5Busy=false,lastX16=null;
 // Each guitar note gets its own sound: acoustic, clean electric, crunch (lightly driven) or distorted, from what the
 // guitar model hears at that moment (smoothed over the notes around it, so a part doesn't flicker between sounds).
 let G5K=null,gSel=null;const GT_LABEL={ac:'Acoustic',clean:'Clean electric',crunch:'Crunch electric',dist:'Distorted electric'},GT_ORD=['ac','clean','crunch','dist'];
+let GT_DIST=0.72,GT_CRUNCH=0.32;
 function guitarTones(ns){if(!G5K||!ns.length)return;const K=G5K,nk=K.nk,raw=[];let nyl=0,stl=0;
  for(const o of ns){const a=Math.max(0,Math.floor(o.s*MFPS)),b=Math.min(K.T,Math.max(a+1,Math.ceil(Math.min(o.e,o.s+0.5)*MFPS)));let p=[0,0,0,0];
   for(let f=a;f<b;f++){const q=f*nk;p[0]+=K.kinds[q+3];p[1]+=K.kinds[q+4];p[2]+=K.kinds[q+5];p[3]+=K.kinds[q+6]}raw.push(p.map(x=>x/(b-a)))}
  const ord=ns.map((o,i)=>i).sort((x,y)=>ns[x].s-ns[y].s);
  ord.forEach((i,j)=>{const o=ns[i];let sm=[0,0,0,0],w=0;for(let d=-30;d<=30;d++){const jj=j+d;if(jj<0||jj>=ord.length)continue;const q=ns[ord[jj]];const dt=Math.abs(q.s-o.s);if(dt>1.5)continue;const ww=1-dt/1.6;raw[ord[jj]].forEach((x,k)=>sm[k]+=x*ww);w+=ww}
-  sm=sm.map(x=>x/w);const ac=sm[0]+sm[1],el=sm[2]+sm[3];if(ac>0.3&&ac>el*1.5){o.g='ac';nyl+=sm[0];stl+=sm[1]}else{const r=sm[3]/(el+1e-9);o.g=sm[3]>0.45&&r>0.75?'dist':'clean'}});
+  sm=sm.map(x=>x/w);const ac=sm[0]+sm[1],el=sm[2]+sm[3];if(ac>0.3&&ac>el*1.5){o.g='ac';nyl+=sm[0];stl+=sm[1]}else{const r=sm[3]/(el+1e-9);o.g=r>GT_DIST?'dist':r>GT_CRUNCH?'crunch':'clean'}});   // round 6 learned crunch as halfway between clean and distorted
  // drive measured in the recording: only when the guitar plays on its own (in a band the other instruments change how 'flat'
  // the sound is) and only where the song clearly has a cleaner and a dirtier guitar sound (two groups)
  const othN=['piano','bass','lead'].reduce((a,k)=>a+(parts[k]||[]).length,0),drN=(parts.drums||[]).filter(d=>d.d!=='kick').length,alone=songType==='solo'||(songType!=='band'&&ns.length>=0.8*othN&&drN<0.2*ns.length);
