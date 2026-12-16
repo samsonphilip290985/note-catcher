@@ -672,7 +672,7 @@ if(PRE[k].tun)assignFrets(ns,PRE[k].tun);
 const ki=k==='drums'?null:findKey(ns);
 if(k==='drums'){const c={};for(const o of ns)c[o.d]=(c[o.d]||0)+1;mInfo[k]=DRUMS.filter(d=>c[d.k]).map(d=>d.label+' '+c[d.k]).join(', ')+(tp?'. Beat ≈ '+Math.round(60/tp)+' bpm.':'.')}
 else mInfo[k]=(ki&&ns.length?'Detected key: '+ki.name+'. ':'')+(tp?'Beat ≈ '+Math.round(60/tp)+' bpm.':'');
-if(k==='guitar'&&G5K&&modelOut===g5For)guitarTones(ns);parts[k]=ns;if(k==='piano')setTimeout(pedalInfo,0);if(st.preset===k){notes=ns;syncModel();applyPolish()}}
+if(k==='guitar'&&G5K&&modelOut===g5For)guitarTones(ns);parts[k]=ns;if(k==='piano'){setTimeout(pedalInfo,0);setTimeout(pedalNetStart,50)}if(st.preset===k){notes=ns;syncModel();applyPolish()}}
 function syncModel(){const k=st.preset;if(!mParts.has(k))return;
 $('mdlTxt').textContent=(k==='drums'?'Kick, snare, hi-hat, toms and crash found by the trained model.':'Notes found by the trained model.')+(engMode==='js'?' This device ran it in slower compatibility mode.':'');
 const lab=v=>{const n=Math.round(v*20);return n===0?'0':(n>0?'+'+n:'−'+(-n))};$('sensS').value=sens[k].s;$('sensF').value=sens[k].f;$('sensSV').textContent=lab(sens[k].s);$('sensFV').textContent=lab(sens[k].f);
@@ -1102,7 +1102,22 @@ const cp=ctx.createDynamicsCompressor();cp.threshold.value=-34;cp.knee.value=8;c
 const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=4800;const g=ctx.createGain();g.gain.value=0.5;cp.connect(pre).connect(ws).connect(lp).connect(g).connect(master);CRN=cp;return cp}
 // Sustain pedal. Auto: listen to the recording after each piano key is released and keep the note ringing for as long as its
 // pitch keeps sounding there (pedal down), up to 8 s. On: hold every note until the harmony changes.
-const RING=new WeakMap(),PED_TH=-14;let PED_CH=null,PED=null;
+let RING=new WeakMap();const PED_TH=-14;let PED_CH=null,PED=null;
+// The trained pedal model (nc_pedal.json, from the MAESTRO concert recordings and their real pedal presses): it listens to about
+// 16 s around each moment and says whether the sustain pedal is down, every 64 ms. It runs in its own background worker.
+const PNET={J:null,busy:false,res:null,wk:null};
+async function pedalNetStart(){const x16=lastX16;if(!x16||PNET.busy||(PNET.res&&PNET.res.x===x16))return;PNET.busy=true;
+ try{if(!PNET.J){const r=await fetch('nc_pedal.json');if(!r.ok)throw 0;PNET.J=await r.json()}
+  if(!PNET.wk){const src='const ncEngine='+ncEngine.toString()+';'+fillNetRun.toString()+';'+fillNetLoad.toString()+';const E=ncEngine();let W=null;'+
+   'self.onmessage=e=>{const m=e.data;if(!W)W=fillNetLoad(m.J);const {mel,T}=E.logMel(m.x),S=m.J.step_frames||2,NMb=m.J.cin,n=Math.floor(T/S),x=new Float32Array(NMb*n);'+
+   'for(let t=0;t<n;t++)for(let c=0;c<NMb;c++){let v=0;for(let k=0;k<S;k++)v+=mel[(t*S+k)*NMb+c];x[c*n+t]=v/S}'+
+   'const L=m.J.T,H=L>>1,out=new Float32Array(n);for(let a=0;a<n;a+=H){const b0=Math.max(0,a-H/2|0),b1=Math.min(n,b0+L),len=b1-b0,w=new Float32Array(NMb*len);'+
+   'for(let c=0;c<NMb;c++)w.set(x.subarray(c*n+b0,c*n+b1),c*len);const o=fillNetRun(W,w,len);for(let t=Math.max(a,b0);t<Math.min(n,a+H);t++)out[t]=o[t-b0]}'+
+   'self.postMessage({p:out,st:S*512/16000},[out.buffer])}';
+   PNET.wk=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})))}
+  const res=await new Promise((ok,no)=>{PNET.wk.onmessage=e=>ok(e.data);PNET.wk.onerror=no;PNET.wk.postMessage({J:PNET.J,x:x16})});
+  if(x16===lastX16){PNET.res={x:x16,p:res.p,st:res.st,th:PNET.J.th||0.5};PED=null;RING=new WeakMap();pedalInfo()}}
+ catch(e){}PNET.busy=false}
 // how much a key's sound drops just after it is released (dB): a damper stops the string quickly when the pedal is up;
 // with the pedal down the string rings on. Keys that share a pitch or overtone with another held key are not judged.
 function relDrop(o,P){if(!spec||!frames||!o.n)return null;const bw=SR/N,b=Math.round(440*2**((o.n-69)/12)/bw);if(b<2||b>=MAXB-1)return null;
@@ -1112,9 +1127,14 @@ function relDrop(o,P){if(!spec||!frames||!o.n)return null;const bw=SR/N,b=Math.r
  // the extra drop at the release, over the fading the note was already doing
  return 20*Math.log10((y+1e-9)/x)-Math.min(0,20*Math.log10(x/w))*1.3}
 // pedal down or up over time, from the release drops of the keys around each moment (0.25 s steps)
-function pedalMap(){const P=parts.piano||[];if(PED&&PED.src===P)return PED;const st=0.25,nS=Math.ceil((dur||1)/st)+1,dr=[];
+function pedalMap(){const P=parts.piano||[];if(PED&&PED.src===P)return PED;
+ const useNet=PNET.res&&PNET.res.x===lastX16;const st=0.25,nS=Math.ceil((dur||1)/st)+1,dr=[];
  for(const o of P){const d=relDrop(o,P);if(d!=null)dr.push([o.e,d])}
  const down=new Uint8Array(nS);for(let i=0;i<nS;i++){const t=i*st,w=dr.filter(([e])=>Math.abs(e-t)<=2).map(x=>x[1]).sort((a,b)=>a-b);down[i]=w.length>=3&&w[w.length>>1]>PED_TH?1:0}
+ if(useNet){// the trained model hears a real piano's pedal (its strings ringing together); the release check above also catches
+  // recordings where notes just keep ringing. Either one hearing the pedal keeps the note ringing.
+  const R=PNET.res,d2=new Uint8Array(R.p.length);for(let i=0;i<d2.length;i++)d2[i]=R.p[i]>=R.th||down[Math.min(nS-1,Math.round(i*R.st/st))]?1:0;
+  PED={src:P,down:d2,st:R.st,model:true};return PED}
  PED={src:P,down,st,n:dr.length,med:dr.length?dr.map(x=>x[1]).sort((a,b)=>a-b)[dr.length>>1]:null};return PED}
 function ringEnd(o){if(RING.has(o))return RING.get(o);let end=o.e;const M=pedalMap(),i=Math.round(o.e/M.st);
  if(o.n&&M.down[i]){const P=parts.piano||[],again=P.find(q=>q!==o&&q.n===o.n&&q.s>o.s+0.05&&q.s<o.s+9);let k=i;while(k<M.down.length&&M.down[k])k++;
@@ -1130,7 +1150,7 @@ function pedalLen(o){const m=$('ped')?$('ped').value:'off';if(m==='off'||!o||!o.
 const PNOTE={};
 function pedalInfo(){const P=parts.piano||[],el=$('pedV');if(!el)return;if(!P.length||!spec){el.textContent='';return}
  let n=0,c=0,ex=0;for(const o of P){if(!o.n)continue;n++;const x=ringEnd(o)-o.e;if(x>0.3){c++;ex+=x}}
- el.textContent=n?(c/n>0.4?'the recording uses the pedal a lot ('+Math.round(100*c/n)+'% of notes ring on, about '+(ex/Math.max(1,c)).toFixed(1)+' s longer)':c/n>0.12?'some pedal heard ('+Math.round(100*c/n)+'% of notes)':'little or no pedal heard'):''}
+ const by=PED&&PED.model?' (pedal model)':'';el.textContent=(n?(c/n>0.4?'the recording uses the pedal a lot ('+Math.round(100*c/n)+'% of notes ring on, about '+(ex/Math.max(1,c)).toFixed(1)+' s longer)':c/n>0.12?'some pedal heard ('+Math.round(100*c/n)+'% of notes)':'little or no pedal heard'):'')+(n?by:'')}
 function playSample(key,n,d,vel,kk,dest){const S=SP.buf[key];if(!S)return false;const I=S.info,t=ctx.currentTime+TAT;
 let j=0;for(let i=1;i<I.notes.length;i++)if(Math.abs(I.notes[i]-n)<Math.abs(I.notes[j]-n))j=i;
 const rate=2**((n-I.notes[j])/12),st=j*I.slot+S.delay+I.onsets[j],src=ctx.createBufferSource(),gn=ctx.createGain();
