@@ -1172,11 +1172,8 @@ src.start(t,st);gn.gain.setValueAtTime(a,stop);gn.gain.setTargetAtTime(0,stop,re
 const end=t+(I.slot-I.onsets[j]-0.04)/rate,fade=Math.min(rel*1.5,Math.max(0.03,(end-t)*0.25)),want=stop;stop=Math.min(stop,end-fade);
 const pk=(kk||st.preset)==='piano';if(pk){const old=PNOTE[n];if(old&&old.until>t){for(const g of old.g){g.gain.cancelScheduledValues(t);g.gain.setTargetAtTime(0,t,0.03)}}}
 src.start(t,st);
-if(pk&&want>end-0.35){// the note rings past the end of its sample: carry on with the sample's last part, looped, fading the way a held piano note does
- const x=end-0.3,ls=st+(I.slot-I.onsets[j])*0.62,le=ls+0.28,s2=ctx.createBufferSource(),g2=ctx.createGain(),lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.setValueAtTime(5000,x);lp.frequency.setTargetAtTime(1500,x,3);
- s2.buffer=S.b;s2.playbackRate.value=rate;s2.loop=true;s2.loopStart=ls;s2.loopEnd=le;s2.connect(lp).connect(g2).connect(dest||master);
- g2.gain.setValueAtTime(0,t);g2.gain.setValueAtTime(0,x);g2.gain.linearRampToValueAtTime(a*0.8,x+0.25);g2.gain.setTargetAtTime(0,x+0.25,2.2);g2.gain.setTargetAtTime(0,want,0.12);
- gn.gain.setValueAtTime(a,x);gn.gain.linearRampToValueAtTime(0,x+0.25);src.stop(end);s2.start(x,ls);s2.stop(want+0.8);PNOTE[n]={until:want+0.8,g:[gn,g2]};return true}
+if(pk&&want>stop){stop=Math.min(want,end-0.06);}   // a held or pedalled note rings out to the natural end of the piano sample (no looping: that pulsed)
+
 gn.gain.setValueAtTime(a,stop);gn.gain.linearRampToValueAtTime(0,stop+fade);src.stop(Math.min(end,stop+fade+0.005));if(pk)PNOTE[n]={until:stop+fade,g:[gn]};return true}
 function playDrumSample(name,vel){const S=SP.buf.drums;if(!S)return false;const I=S.info,j=I.names.indexOf(name==='tom'?'tom':name);if(j<0)return false;
 const t=ctx.currentTime+TAT,src=ctx.createBufferSource(),gn=ctx.createGain();src.buffer=S.b;src.connect(gn).connect(master);gn.gain.value=0.85*Math.pow(vel/127,1.6);
@@ -1595,6 +1592,12 @@ function firstAfter(t){let a=0,b=notes.length;while(a<b){const m=(a+b)>>1;if(not
 const cv=$('cv'),g=cv.getContext('2d');let W=0,H=0,dpr=1;
 const ro=new ResizeObserver(()=>{dpr=window.devicePixelRatio||1;W=cv.clientWidth;H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr});ro.observe(cv);
 function rr(x,y,w,h,r){g.beginPath();if(g.roundRect)g.roundRect(x,y,w,h,Math.min(r,w/2,h/2));else g.rect(x,y,w,h);g.fill()}
+// The same key played again right after itself: each press gets its own shade (alternating lighter and darker), and the key
+// flashes lighter for a moment as it is struck again, so a repeated key doesn't look like one long held note.
+const REPC=new WeakMap();
+function repIndex(ns){let m=REPC.get(ns);if(m)return m;m=new Map();const last={};for(const o of ns){if(o.d||!o.n)continue;const p=last[o.n];m.set(o,p&&o.s-p.e<0.3?(m.get(p)||0)+1:0);last[o.n]=o}REPC.set(ns,m);return m}
+function shadeCol(h,f){const n=parseInt(h.slice(1),16);let r=n>>16,g=n>>8&255,b=n&255;if(f<0){r*=1+f;g*=1+f;b*=1+f}else{r+=(255-r)*f;g+=(255-g)*f;b+=(255-b)*f}return`rgb(${r|0},${g|0},${b|0})`}
+function keyCol(o,base,RP,t){const rp=RP.get(o)||0,since=t-o.s;let c=shadeCol(base,rp%2?-0.28:0);if(rp>0&&since<0.1)c=shadeCol(base,0.55*(1-since/0.1));return c}
 function frame(){
 requestAnimationFrame(frame);
 let t=au.currentTime||0;
@@ -1618,16 +1621,17 @@ g.fillStyle='rgba(255,255,255,.06)';for(let n=lo;n<=hi;n++)if(n%12===0)g.fillRec
 const act={};
 g.save();g.beginPath();g.rect(0,0,W,kbT);g.clip();
 g.font='600 11px Inter,sans-serif';g.textAlign='center';
+const RP=repIndex(notes);
 for(const o of notes){if(o.s>t+look)break;if(o.e<t-0.05)continue;const k=kx[o.n];if(!k)continue;
-if(o.s<=t&&o.e>t)act[o.n]=1;
+if(o.s<=t&&o.e>t)act[o.n]=o;
 const y1=kbT-(o.s-t)*pps,y0=kbT-(o.e-t)*pps,left=o.n<split;
-g.fillStyle=left?(BLK[o.n%12]?'#2f8fd6':'#5cb8ff'):(BLK[o.n%12]?'#e2643a':'#ff8a5c');
+g.fillStyle=shadeCol(left?(BLK[o.n%12]?'#2f8fd6':'#5cb8ff'):(BLK[o.n%12]?'#e2643a':'#ff8a5c'),(RP.get(o)||0)%2?-0.28:0);
 if(o.fill)g.globalAlpha=0.5;rr(k[0]+1,y0,k[1]-2,Math.max(3,y1-y0-1),4);g.globalAlpha=1;
 if(showN&&k[1]>=16&&y1-y0>18&&y1>14){g.fillStyle='#2a0915';g.fillText(NAMES[o.n%12],k[0]+k[1]/2,Math.min(y1,kbT)-6)}}
 g.restore();
-for(let n=lo;n<=hi;n++){if(BLK[n%12])continue;const[x,w]=kx[n];g.fillStyle=act[n]?(n<split?'#5cb8ff':'#ff8a5c'):'#f7f0e6';g.fillRect(x+0.5,kbT,w-1,kbH-2);
+for(let n=lo;n<=hi;n++){if(BLK[n%12])continue;const[x,w]=kx[n];g.fillStyle=act[n]?keyCol(act[n],n<split?'#5cb8ff':'#ff8a5c',RP,t):'#f7f0e6';g.fillRect(x+0.5,kbT,w-1,kbH-2);
 if(showN&&n%12===0&&w>=14){g.fillStyle='#8a7a70';g.font='500 '+Math.min(11,w*0.45)+'px Inter,sans-serif';g.textAlign='center';g.fillText(nm(n),x+w/2,H-8)}}
-for(let n=lo;n<=hi;n++){if(!BLK[n%12])continue;const[x,w]=kx[n];g.fillStyle=act[n]?(n<split?'#2f8fd6':'#e2643a'):'#1d1214';g.fillRect(x,kbT,w,kbH*0.62)}
+for(let n=lo;n<=hi;n++){if(!BLK[n%12])continue;const[x,w]=kx[n];g.fillStyle=act[n]?keyCol(act[n],n<split?'#2f8fd6':'#e2643a',RP,t):'#1d1214';g.fillRect(x,kbT,w,kbH*0.62)}
 g.fillStyle='#e8553a';g.fillRect(0,kbT-3,W,3);
 }
 function lanesBg(n,kbT){g.fillStyle='#2a0915';g.fillRect(0,0,W,H);const lw=W/n;g.fillStyle='rgba(255,255,255,.05)';for(let i=1;i<n;i++)g.fillRect(i*lw,0,1,kbT);return lw}
