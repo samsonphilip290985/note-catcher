@@ -157,7 +157,6 @@ label.row em{font-style:normal;color:var(--mute);font-weight:400}
 <label class="row"><span>Instrument sound</span><select id="snd"></select></label>
 <label class="row"><span>Tone <em id="toneV">Matched to the recording</em></span><input id="tone" type="range" min="-1" max="1" step="0.1" value="0"></label>
 <p id="sndTxt"></p>
-<p id="prTxt" style="color:#e6cfd6;font-size:13px;margin:.2em 0"></p>
 <p id="polTxt"></p>
 <label class="chk"><input type="checkbox" id="pFill" checked> Polished: fill missing passages by listening to the song</label>
 <label class="chk"><input type="checkbox" id="heldShow" checked> Keyboard: keep keys lightly lit while their note still rings in the recording</label>
@@ -1515,7 +1514,6 @@ const vSeparate=()=>sepEnsure(st.preset==='voice'&&vCount>1?Array.from({length:v
 function vRoute(force){const key=VS.on?sepKeyNow():null;
 if(key===VS.cur&&!force)return;
 if(key!=null&&!(VS.tr&&VS.tr[key])){if(!VS.busy)vSeparate().then(ok=>{if(ok)vRoute(true);else{VS.on=false;vBar()}});return}
-if(key==null&&PR.blob&&PR.sig===prSig()){VS.cur=null;prSwap();vBar();return}
 const blob=key==null?origBlob:VS.tr[key];if(!blob)return;
 const t=au.currentTime||0,was=!au.paused,rate=+$('speed').value||1;if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(blob);au.src=url;VS.cur=key;
 au.addEventListener('loadedmetadata',()=>{try{au.currentTime=Math.min(t,au.duration||t)}catch(e){}au.playbackRate=rate;au.preservesPitch=true;au.webkitPreservesPitch=true;lastT=t;if(was)au.play().catch(()=>{})},{once:true});setOrg();vBar()}
@@ -1622,33 +1620,11 @@ const REPC=new WeakMap();
 function repIndex(ns){let m=REPC.get(ns);if(m)return m;m=new Map();const last={};for(const o of ns){if(o.d||!o.n)continue;const p=last[o.n];m.set(o,p&&o.s-p.e<0.3?(m.get(p)||0)+1:0);last[o.n]=o}REPC.set(ns,m);return m}
 function shadeCol(h,f){const n=parseInt(h.slice(1),16);let r=n>>16,g=n>>8&255,b=n&255;if(f<0){r*=1+f;g*=1+f;b*=1+f}else{r+=(255-r)*f;g+=(255-g)*f;b+=(255-b)*f}return`rgb(${r|0},${g|0},${b|0})`}
 function keyCol(o,base,RP,t){const rp=RP.get(o)||0,since=t-o.s;let c=shadeCol(base,rp%2?-0.28:0);if(rp>0&&since<0.1)c=shadeCol(base,0.55*(1-since/0.1));return c}
-// "Hear: found notes" plays a track rendered ahead of time (the notes shown, mixed with the original song if it is on), like
-// any recording: nothing is generated live, and the keyboard follows that track's own clock. When something that changes the
-// sound changes, the track is rendered again and swapped in at the same place.
-const PR={sig:null,busy:false,blob:null,want:false,ids:new WeakMap(),n:0};
-function prId(a){if(!a)return 0;if(!PR.ids.has(a))PR.ids.set(a,++PR.n);return PR.ids.get(a)}
-function prSig(){if(!origAB||!dur)return null;const v=n=>$(n)?$(n).value:'';return JSON.stringify([allParts,allParts?Object.keys(parts).filter(k=>!allSkip.has(k)).map(k=>[k,prId(parts[k])]):[st.preset,prId(notes)],
- v('syn'),v('org'),v('tone'),v('dyn'),JSON.stringify(kindSel),polishOn,$('heldShow')?0:0])}
-function wavBlob(x,sr){const n=x.length,b=new ArrayBuffer(44+n*2),d=new DataView(b),w=(o,t)=>{for(let i=0;i<t.length;i++)d.setUint8(o+i,t.charCodeAt(i))};
- w(0,'RIFF');d.setUint32(4,36+n*2,true);w(8,'WAVE');w(12,'fmt ');d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,1,true);d.setUint32(24,sr,true);d.setUint32(28,sr*2,true);d.setUint16(32,2,true);d.setUint16(34,16,true);w(36,'data');d.setUint32(40,n*2,true);
- for(let i=0;i<n;i++)d.setInt16(44+i*2,Math.max(-32767,Math.min(32767,Math.round(x[i]*32767))),true);return new Blob([b],{type:'audio/wav'})}
-async function prRender(){const sig=prSig();if(!sig||PR.busy||sig===PR.sig)return;PR.busy=true;const was=!au.paused;
- try{const lists=allParts?Object.fromEntries(Object.keys(parts).filter(k=>!allSkip.has(k)&&parts[k]&&parts[k].length).map(k=>[k,parts[k]])):{_view:notes||[]};
-  const x=await ncRenderParts({parts:Object.keys(lists),lists,sr:22050,t0:0,L:dur,raw:true,orig:+$('org').value||0});
-  if(sig!==prSig()){PR.busy=false;return prRender()}
-  PR.sig=sig;PR.blob=wavBlob(x,22050);if(!VS.on)prSwap()}
- catch(e){console.error(e)}finally{PR.busy=false;$('prTxt')&&($('prTxt').textContent='')}}
-function prSwap(){if(!PR.blob||VS.on)return;const t=au.currentTime||0,was=!au.paused||PR.want,rate=+$('speed').value||1;if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(PR.blob);au.src=url;VS.cur='notes';PR.want=false;
- au.addEventListener('loadedmetadata',()=>{try{au.currentTime=Math.min(t,au.duration||t)}catch(e){}au.playbackRate=rate;au.preservesPitch=true;au.webkitPreservesPitch=true;lastT=t;setOrg();if(was)au.play().catch(()=>{})},{once:true})}
-setInterval(()=>{if(typeof TU!=='undefined'&&TU&&TU.run)return;if(VS.on)return;const sig=prSig();if(!sig)return;
- if(sig!==PR.sig){if(!au.paused&&VS.cur!=='notes'){au.pause();PR.want=true}if(!PR.busy){$('prTxt')&&($('prTxt').textContent='Preparing the playback…');prRender()}}
- else if(VS.cur!=='notes'&&PR.blob)prSwap()},500);
 function frame(){
 requestAnimationFrame(frame);
 let t=au.currentTime||0;
 if(loopB!=null&&!au.paused&&t>=loopB){t=loopA!=null?loopA:0;au.currentTime=t;lastT=t}
-if(origAB&&!(typeof TU!=='undefined'&&TU&&TU.run))lastT=t;   // a loaded song plays its pre-rendered track: nothing is played live
-else if(!au.paused&&VS.cur==null){if(t<lastT-0.05||t-lastT>0.5)lastT=t;else{const r=au.playbackRate||1;
+if(!au.paused&&VS.cur==null){if(t<lastT-0.05||t-lastT>0.5)lastT=t;else{const r=au.playbackRate||1;
 if(allParts){for(const k of Object.keys(parts)){const ns=parts[k];if(!ns||!ns.length||allSkip.has(k))continue;let a=0,b=ns.length;while(a<b){const m=(a+b)>>1;if(ns[m].s<=lastT)a=m+1;else b=m}
 for(let i=a;i<ns.length&&ns[i].s<=t;i++){const o=ns[i];if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,k,o)}}}
 else for(let i=firstAfter(lastT);i<notes.length&&notes[i].s<=t;i++){const o=notes[i];if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,undefined,o)}lastT=t}}else lastT=t;
@@ -1921,7 +1897,6 @@ async function tuRun(files){
 const sel=$('tuK').value,R=+$('tuR').value,target=+$('tuT').value,clip=$('tuClip').value;
 ensureCtx();if(!ctx){tuSay('This phone can\'t play audio here.');return}
 TU.sim=$('tuSim')&&$('tuSim').value==='sim';
-if(typeof VS!=='undefined'&&VS.cur==='notes'&&origBlob)setSrc(origBlob);   // the tune-up plays the notes live, against the original track
 let mic;try{mic=TU.sim?{start(){},stop(){return new Float32Array(0)},close(){}}:await(window.tuMicHook||tuMic)()}catch(e){tuSay('Microphone access was refused. Allow it in your phone\'s settings for this app, then try again.');return}
 let lock=null;try{lock=await navigator.wakeLock.request('screen')}catch(e){}
 TU.run=true;TU.stop=false;$('tuGo').textContent='Stop';$('tuLink').disabled=true;$('tuLog').innerHTML='';const summary=[];
