@@ -160,7 +160,6 @@ label.row em{font-style:normal;color:var(--mute);font-weight:400}
 <p id="prTxt" style="color:#e6cfd6;font-size:13px;margin:.2em 0"></p>
 <p id="polTxt"></p>
 <label class="chk"><input type="checkbox" id="pFill" checked> Polished: fill missing passages by listening to the song</label>
-<label class="row"><span>Keyboard timing <em id="dispOffV">on time</em></span><input type="range" id="dispOff" min="-300" max="300" step="10" value="0"></label>
 <label class="chk"><input type="checkbox" id="heldShow" checked> Keyboard: keep keys lightly lit while their note still rings in the recording</label>
 <label class="chk"><input type="checkbox" id="rePress" checked> Don't repeat a key that is still ringing unless it is clearly struck again</label>
 <label class="row"><span>Loudness of each note <em id="dynV"></em></span><select id="dyn"><option value="even" selected>Even (as before)</option><option value="rec">As in the recording (try it)</option></select></label>
@@ -893,8 +892,6 @@ const r=k==='drums'?polishDrums(src):polishPitched(src,k);polCache[k]={src,out:r
 function applyPolish(keepTxt){const k=st.preset;notes=polishOn&&parts[k]?polishedFor(k):(parts[k]||notes||[]);if(k==='voice'&&vLine>=0)notes=notes.filter(o=>(o.line||0)===vLine);if(k==='guitar'&&gSel)notes=notes.filter(o=>o.g===gSel);showLines();showGLines();
 if(polishOn&&parts[k]){const i=polInfo[k]||{};$('polTxt').textContent='Polished: '+[i.removed?i.removed+' stray note'+(i.removed>1?'s':'')+' removed':'',i.added?i.added+' missed hit'+(i.added>1?'s':'')+' filled in':'',i.joined?'notes joined and held smoothly':'',i.flow?i.flow+' note'+(i.flow>1?'s':'')+' added in '+(i.rep+i.chord)+' gap'+(i.rep+i.chord>1?'s':'')+' by listening to the song (shown faded)':''].filter(Boolean).join(', ')+'. Note timing is unchanged.'}
 else $('polTxt').textContent='';lastT=au.currentTime||0;stats();if(SH.on){clearTimeout(SH.tm);SH.tm=setTimeout(shRender,150)}}
-$('dispOff').addEventListener('input',e=>{const v=+e.target.value;$('dispOffV').textContent=v===0?'on time':Math.abs(v)+' ms '+(v<0?'later (if keys light before you hear the note)':'earlier (if keys light after you hear the note)');try{localStorage.setItem('nc_dispOff',v)}catch(_){}});
-try{const v=+localStorage.getItem('nc_dispOff');if(v){$('dispOff').value=v;$('dispOff').dispatchEvent(new Event('input'))}}catch(_){}
 $('rePress').addEventListener('change',()=>{for(const k in parts)if(k!=='drums'&&k!=='voice')redecode(k)});
 $('dyn').addEventListener('change',()=>{for(const k in parts)noteDyn(k,parts[k])});
 $('pFill').addEventListener('change',()=>{for(const k in polCache)delete polCache[k];if(polishOn)applyPolish()});
@@ -1625,23 +1622,6 @@ const REPC=new WeakMap();
 function repIndex(ns){let m=REPC.get(ns);if(m)return m;m=new Map();const last={};for(const o of ns){if(o.d||!o.n)continue;const p=last[o.n];m.set(o,p&&o.s-p.e<0.3?(m.get(p)||0)+1:0);last[o.n]=o}REPC.set(ns,m);return m}
 function shadeCol(h,f){const n=parseInt(h.slice(1),16);let r=n>>16,g=n>>8&255,b=n&255;if(f<0){r*=1+f;g*=1+f;b*=1+f}else{r+=(255-r)*f;g+=(255-g)*f;b+=(255-b)*f}return`rgb(${r|0},${g|0},${b|0})`}
 function keyCol(o,base,RP,t){const rp=RP.get(o)||0,since=t-o.s;let c=shadeCol(base,rp%2?-0.28:0);if(rp>0&&since<0.1)c=shadeCol(base,0.55*(1-since/0.1));return c}
-// Notes are scheduled a quarter of a second ahead, each at its exact moment on the audio clock, instead of being started
-// whenever the screen happens to redraw (a slow redraw on a busy phone used to make notes late and uneven).
-// The song position between the audio element's own (coarse) updates is estimated from the system clock.
-const SCH={s:0,a:null,p:0,last:0,ahead:0.25};
-function songNow(){const t=au.currentTime||0,now=performance.now(),r=au.playbackRate||1;
- if(SCH.a===null||t!==SCH.a){SCH.a=t;SCH.p=now}let e=SCH.a+(now-SCH.p)/1000*r;if(e>t+0.3)e=t;return Math.max(e,SCH.last)}
-function playAt(o,k,when,r){const keep=TAT;TAT=Math.max(0,when);try{if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,k,o)}finally{TAT=keep}}
-function schedTick(){if(origAB&&!(typeof TU!=='undefined'&&TU&&TU.run)){SCH.s=au.currentTime||0;SCH.a=null;SCH.last=0;lastT=SCH.s;return}   // a loaded song plays its rendered track: nothing live
-if(au.paused||VS.cur!=null){SCH.s=au.currentTime||0;SCH.a=null;SCH.last=0;lastT=SCH.s;return}
- const est=songNow(),r=au.playbackRate||1;
- if(est<SCH.s-0.35||est-SCH.s>0.8){SCH.s=est;SCH.last=est;lastT=est;return}   // a jump (seek, loop): start from here
- SCH.last=est;const to=est+SCH.ahead;if(to<=SCH.s)return;
- if(allParts){for(const k of Object.keys(parts)){const ns=parts[k];if(!ns||!ns.length||allSkip.has(k))continue;let a=0,b=ns.length;while(a<b){const m=(a+b)>>1;if(ns[m].s<=SCH.s)a=m+1;else b=m}
-   for(let i=a;i<ns.length&&ns[i].s<=to;i++)playAt(ns[i],k,(ns[i].s-est)/r,r)}}
- else for(let i=firstAfter(SCH.s);i<notes.length&&notes[i].s<=to;i++)playAt(notes[i],undefined,(notes[i].s-est)/r,r);
- SCH.s=to;lastT=est}
-setInterval(()=>{if(!document.hidden)schedTick()},40);
 // "Hear: found notes" plays a track rendered ahead of time (the notes shown, mixed with the original song if it is on), like
 // any recording: nothing is generated live, and the keyboard follows that track's own clock. When something that changes the
 // sound changes, the track is rendered again and swapped in at the same place.
@@ -1666,11 +1646,14 @@ setInterval(()=>{if(typeof TU!=='undefined'&&TU&&TU.run)return;if(VS.on)return;c
 function frame(){
 requestAnimationFrame(frame);
 let t=au.currentTime||0;
-if(loopB!=null&&!au.paused&&t>=loopB){t=loopA!=null?loopA:0;au.currentTime=t;lastT=t;SCH.s=t;SCH.a=null}
-schedTick();
+if(loopB!=null&&!au.paused&&t>=loopB){t=loopA!=null?loopA:0;au.currentTime=t;lastT=t}
+if(origAB&&!(typeof TU!=='undefined'&&TU&&TU.run))lastT=t;   // a loaded song plays its pre-rendered track: nothing is played live
+else if(!au.paused&&VS.cur==null){if(t<lastT-0.05||t-lastT>0.5)lastT=t;else{const r=au.playbackRate||1;
+if(allParts){for(const k of Object.keys(parts)){const ns=parts[k];if(!ns||!ns.length||allSkip.has(k))continue;let a=0,b=ns.length;while(a<b){const m=(a+b)>>1;if(ns[m].s<=lastT)a=m+1;else b=m}
+for(let i=a;i<ns.length&&ns[i].s<=t;i++){const o=ns[i];if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,k,o)}}}
+else for(let i=firstAfter(lastT);i<notes.length&&notes[i].s<=t;i++){const o=notes[i];if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,undefined,o)}lastT=t}}else lastT=t;
 $('time').textContent=fmt(t)+' / '+fmt(dur);if(document.activeElement!==$('seek'))$('seek').value=t;
 if(!W)return;
-if(!au.paused){const off=+($('dispOff')?$('dispOff').value:0)/1000;t=Math.max(0,t+off*(au.playbackRate||1))}   // keyboard timing: show the picture a little earlier or later
 g.setTransform(dpr,0,0,dpr,0,0);
 const V=PRE[st.preset].view;if(V==='strings'){drawStrings(t);return}if(V==='drums'){drawDrums(t);return}
 let lo=48,hi=83;
