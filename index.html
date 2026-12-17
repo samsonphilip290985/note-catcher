@@ -1095,7 +1095,7 @@ return{out,info:{removed:drop.size,added:add.length,joined:0}}}
 const KINDS=[['Grand piano','piano',0],['Electric piano','piano',4],['Harpsichord / clavinet','piano',6],['Nylon guitar','guitar',24],['Steel acoustic guitar','guitar',25],['Clean electric guitar','guitar',27],['Distorted guitar','guitar',29],['Acoustic bass','bass',32],['Electric bass','bass',33],['Slap bass','bass',36],['Synth bass','bass',38],['Organ','lead',16],['Mallets & bells','lead',11],['Strings','lead',48],['Harp & plucked','lead',46],['Brass','lead',61],['Sax & reeds','lead',65],['Flute & pipes','lead',73],['Synth lead','lead',81],['Synth pad','lead',89],['Choir & voice','lead',52]];
 const KDEF={piano:0,guitar:4,bass:8,lead:13,voice:20},kindSel={},kindAuto={};
 const SAMPLES_URL='samples.json',SP={man:undefined,buf:{},pend:{}};
-function kindFor(k){if(k==='drums')return kindSel.drums==='synth'?null:'drums';const s=kindSel[k];if(s==='synth')return null;if(s==='rec')return KDEF[k];if(s!=null&&s!=='auto')return +s;return kindAuto[k]!=null?kindAuto[k]:KDEF[k]}
+function kindFor(k){if(k==='drums')return kindSel.drums==='synth'?null:'drums';const s=kindSel[k];if(s==='synth')return null;if(s==='rec'||s==='split')return KDEF[k];if(s!=null&&s!=='auto')return +s;return kindAuto[k]!=null?kindAuto[k]:KDEF[k]}
 function progFor(k){const x=kindFor(k);return typeof x==='number'?KINDS[x][2]:PRE[k].prog}
 async function spManifest(){if(SP.man!==undefined)return SP.man;SP.man=null;try{const r=await fetch(SAMPLES_URL);if(r.ok)SP.man=await r.json()}catch(e){}return SP.man}
 let decCtx=null;
@@ -1176,11 +1176,13 @@ src.start(t,j*I.slot+S.delay+I.onsets[j],I.slot-I.onsets[j]-0.05);return true}
 function sndOptions(){const k=st.preset,sel=$('snd');if(!sel)return;let h='';
 if(k==='drums')h='<option value="auto">Drum kit</option><option value="synth">Simple synth</option>';
 else{const fam=k==='voice'?'lead':k,auto=kindAuto[k]!=null?KINDS[kindAuto[k]][0]:KINDS[KDEF[k]][0];
-h='<option value="auto">Automatic: '+auto+'</option>'+KINDS.map((x,i)=>x[1]===fam?'<option value="'+i+'">'+x[0]+'</option>':'').join('')+(k==='piano'?'<option value="rec">Like the recording (soft, sustained)</option>':'')+'<option value="synth">Simple synth</option>'}
+h='<option value="auto">Automatic: '+auto+'</option>'+KINDS.map((x,i)=>x[1]===fam?'<option value="'+i+'">'+x[0]+'</option>':'').join('')+(k==='piano'?'<option value="rec">Like the recording (soft, sustained)</option><option value="split">Strings + piano, found from the recording (strings blue, piano orange)</option>':'')+'<option value="synth">Simple synth</option>'}
 sel.innerHTML=h;sel.value=kindSel[k]||'auto';
 $('sndTxt').textContent=k!=='drums'&&kindAuto[k]!=null&&!kindSel[k]?'Picked by the trained model from the sound of the recording. Choose another if it sounds wrong.':'';
 spLoad(kindFor(k))}
 $('snd').addEventListener('change',e=>{kindSel[st.preset]=e.target.value;sndOptions();setEq()});
+function strTxt(){if(st.preset==='piano'&&strMode()&&(parts.piano||[]).length){const r=strSplit();$('sndTxt').textContent='Found '+r.ns+' strings notes (blue) and '+(r.np-r.ns)+' piano notes (orange) from how each note swells and holds in the recording.'}}
+$('snd').addEventListener('change',()=>setTimeout(strTxt,0));
 // Round 5 (guitar training) is used for guitar only: the first time the guitar is shown, it runs on the song and its guitar notes replace round 4's.
 const MAN5={"offsets":[0,232,464,896,944,21680,21728,63200,63296,2164544,2164928,2607296,2607680,3050048,3050432,3492800,3493184,3935552,3935936,4378304,4378688,4821056,4821440,4959680,4960040,5219112,5219464,5228680],"dilations":[1,2,4,8,1,2],"total":5228704,"kinds":21,"kinds_pad":24},MODEL5_URL='nc_model_weights_v6_#.json',MODEL5_PARTS=4,MODEL5_BYTES=13943376;
 let MW5=null,g5For=null,g5Busy=false,lastX16=null;
@@ -1540,7 +1542,7 @@ const z=await blobZip(fs);done();let data=z;try{if(dl)data=new Uint8Array(await 
 $('glines').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;gSel=b.dataset.g||null;applyPolish();stats();lastT=au.currentTime||0});
 $('vsnd').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='vDl'){vDownload();return}
 const on=b.dataset.m==='1';ensureCtx();if(on&&!await vSeparate()){vBar();return}VS.on=on;vRoute(true);vBar()});
-window.__vs={get VS(){return VS},gdrive(){const ns=parts.guitar||[];return ns.map(o=>({s:o.s,d:gDrive(o,ns)}))},g5k(a,b){if(!G5K)return null;const K=G5K,m=new Array(K.nk).fill(0);let c=0;for(let f=Math.floor(a*MFPS);f<Math.min(K.T,b*MFPS);f++){for(let q=0;q<K.nk;q++)m[q]+=K.kinds[f*K.nk+q];c++}return m.map(x=>+(x/Math.max(1,c)).toFixed(3))},vprints(){const ns=parts.voice||[];return ns.map(o=>({n:o.n,s:o.s,e:o.e,line:o.line,vp:voicePrint(o,ns)}))},polish(k){delete polCache[k];return polishedFor(k)},async fillReady(){await fillLoad();return !!FILL.W},fillDone:()=>FILL.res,joined:()=>JOINED,recTone:()=>{const R=recTone();return{A:R.A,D:R.D,mix:R.mix,h:R.h}},keepOn:()=>KEEPON,strikes:k=>(parts[k]||[]).map(o=>[o.n,+o.s.toFixed(2),+fluxAt(o.s).toFixed(2),o.v0!=null?o.v0:o.v]),vels:k=>(parts[k]||[]).map(o=>[o.n,o.v,o.v0]),attackDbg:k=>{const P=parts[k]||[];return P.map(o=>{const f0=440*2**((o.n-69)/12),bw=SR/N,L=t=>{const f=Math.max(0,Math.min(frames-1,Math.round(t*FPS)));return lvlAt(b=>spec[f*MAXB+b],bw,f0)};return[o.n,+o.s.toFixed(2),o.v,o.v0,+(L(o.s+0.08)/(L(o.s-0.1)+1e-9)).toFixed(2)]})},dynDbg:k=>{const key=kindFor(k),P=parts[k]||[];return{key,loaded:!!SP.buf[key],rows:P.slice(0,14).map(o=>[o.n,+o.s.toFixed(2),o.v,o.v0,+((origLvl(o)||0)*1e3).toFixed(3),+((sampLvl(key,o.n)||0)*1e3).toFixed(3)])}},setPart(k,ns){parts[k]=ns},info2:k=>polInfo[k],tempo:()=>shTempo(),vNames,vSeparate,sepEnsure,sepAllKeys,info:()=>({n:(parts.voice||[]).length,lines:vCount,names:vNames(),bar:!$('vsnd').hidden,cur:VS.cur,muted:au.muted,txt:$('vsTxt').textContent}),setVoice(ns,c){parts.voice=ns;vCount=c;if(st.preset==='voice'){notes=ns;applyPolish()}}};
+window.__vs={lv(n,a,b){const bw=SR/N,b0=Math.round(440*2**((n-69)/12)/bw),r=[];for(let f=Math.round(a*FPS);f<Math.round(b*FPS);f+=4)r.push(+(spec[f*MAXB+b0]*1000).toFixed(1));return r},get VS(){return VS},gdrive(){const ns=parts.guitar||[];return ns.map(o=>({s:o.s,d:gDrive(o,ns)}))},g5k(a,b){if(!G5K)return null;const K=G5K,m=new Array(K.nk).fill(0);let c=0;for(let f=Math.floor(a*MFPS);f<Math.min(K.T,b*MFPS);f++){for(let q=0;q<K.nk;q++)m[q]+=K.kinds[f*K.nk+q];c++}return m.map(x=>+(x/Math.max(1,c)).toFixed(3))},vprints(){const ns=parts.voice||[];return ns.map(o=>({n:o.n,s:o.s,e:o.e,line:o.line,vp:voicePrint(o,ns)}))},polish(k){delete polCache[k];return polishedFor(k)},async fillReady(){await fillLoad();return !!FILL.W},fillDone:()=>FILL.res,joined:()=>JOINED,strs:()=>{const r=strSplit();return{ns:r.ns,np:r.np,split:r.split}},strList:()=>(parts.piano||[]).filter(o=>o.n).map(o=>[o.n,+o.s.toFixed(2),+((o.strE||o.e)-o.s).toFixed(2),o.str?1:0,+(o.strA||0).toFixed(2),+(o.strV||0).toFixed(2)]),recTone:()=>{const R=recTone();return{A:R.A,D:R.D,mix:R.mix,h:R.h}},keepOn:()=>KEEPON,strikes:k=>(parts[k]||[]).map(o=>[o.n,+o.s.toFixed(2),+fluxAt(o.s).toFixed(2),o.v0!=null?o.v0:o.v]),vels:k=>(parts[k]||[]).map(o=>[o.n,o.v,o.v0]),attackDbg:k=>{const P=parts[k]||[];return P.map(o=>{const f0=440*2**((o.n-69)/12),bw=SR/N,L=t=>{const f=Math.max(0,Math.min(frames-1,Math.round(t*FPS)));return lvlAt(b=>spec[f*MAXB+b],bw,f0)};return[o.n,+o.s.toFixed(2),o.v,o.v0,+(L(o.s+0.08)/(L(o.s-0.1)+1e-9)).toFixed(2)]})},dynDbg:k=>{const key=kindFor(k),P=parts[k]||[];return{key,loaded:!!SP.buf[key],rows:P.slice(0,14).map(o=>[o.n,+o.s.toFixed(2),o.v,o.v0,+((origLvl(o)||0)*1e3).toFixed(3),+((sampLvl(key,o.n)||0)*1e3).toFixed(3)])}},setPart(k,ns){parts[k]=ns},info2:k=>polInfo[k],tempo:()=>shTempo(),vNames,vSeparate,sepEnsure,sepAllKeys,info:()=>({n:(parts.voice||[]).length,lines:vCount,names:vNames(),bar:!$('vsnd').hidden,cur:VS.cur,muted:au.muted,txt:$('vsTxt').textContent}),setVoice(ns,c){parts.voice=ns;vCount=c;if(st.preset==='voice'){notes=ns;applyPolish()}}};
 function voiceDup(t0,L){const v=(parts.voice||[]).filter(o=>o.s>=t0&&o.s<t0+L);if(!v.length)return 1;const o=[];for(const k of mParts)if(k!=='drums')for(const n of parts[k]||[])if(n.s>=t0-0.1&&n.s<t0+L+0.1)o.push(n);
 let d=0;for(const n of v)if(o.some(m=>Math.abs(m.s-n.s)<0.06&&(m.n-n.n)%12===0))d++;return d/v.length}
 window.nc={_parts:()=>parts,render:ncRenderParts,state:ncState,set:ncSet,notes:ncNotes,ready:()=>$('ov').hidden&&!!modelOut};
@@ -1572,6 +1574,44 @@ function joinLong(ns){if(!$('joinLong')||!$('joinLong').checked||!ns||ns.length<
   if(p&&o.s-p.e<0.08&&o.s>p.s&&p.e-p.s>=0.7&&o.e-o.s>=0.5){p.e=Math.max(p.e,o.e);p.held=true;j++;continue}
   const q={...o};delete q.held;out.push(q);last[o.n]=q}
  JOINED=j;return out}
+// Strings + piano: some songs play a keyboard split, a strings sound that swells and holds under short, sharp piano notes.
+// Each note is judged from its own sound in the recording: how slowly it swells to full level, whether it holds or fades
+// like a struck string, and how long it lasts. Simultaneous notes lean towards the same answer, and pitch only breaks ties,
+// so low notes that sound struck stay piano.
+let STRS=null;const strMode=()=>kindSel.piano==='split';
+function strSplit(){const P=parts.piano||[];if(STRS&&STRS.src===P)return STRS;const bw=SR/N,sc=new Map();
+ for(const o of P){if(!o.n)continue;let d=o.e-o.s,E=o.e;let v=0,A=0.05,C=null,step=0.1,rel=0.3;
+  if(spec&&frames&&d>=0.35){const f0=440*2**((o.n-69)/12),b0=Math.round(f0/bw),L0=f=>f>=0&&f<frames&&b0>=2&&b0<MAXB-1?Math.max(spec[f*MAXB+b0-1],spec[f*MAXB+b0],spec[f*MAXB+b0+1]):0,M=(a,b)=>{let m=0,c=0;for(let f=a;f<b;f++){m+=L0(f);c++}return c?m/c:0},L=L0,W=Math.round(0.25*FPS),fa=Math.max(0,Math.round((o.s-0.06)*FPS));
+   let pk=0,pf=fa;const fz=Math.min(frames,Math.round((o.s+Math.min(0.7,d))*FPS));for(let f=fa;f<fz;f++){const x=L(f);if(x>pk){pk=x;pf=f}}
+   if(pk>0){let f0r=pf;for(let f=pf-1;f>=Math.max(0,pf-Math.round(0.6*FPS));f--){const x=L(f);if(x<0.15*pk||x>L(f+1)*1.05)break;f0r=f}
+    // a swell is often found only once it is loud, so count the rise from where it began
+    A=Math.max(0.01,(pf-f0r)/FPS,pf/FPS-o.s);
+    // how long it keeps sounding at a steady level (a held strings note is often found shorter than it is)
+    {const nx=P.find(q=>q!==o&&q.n===o.n&&q.s>o.s+0.05),stop=Math.min(nx?nx.s:1e9,o.s+12);let f=Math.round(o.e*FPS);while(f<frames&&f/FPS<stop&&M(f,f+W)>=0.3*pk)f+=2;E=Math.max(o.e,Math.min(stop,f/FPS));d=E-o.s}
+    const tq=Math.min(E-0.05,pf/FPS+1.2),fq=Math.round(tq*FPS),lq=M(fq-W,fq),l0=M(pf,pf+W),dt=(fq-W-pf)/FPS;
+    const rate=dt>0.25&&lq>0&&l0>0?20*Math.log10(lq/l0)/dt:-12; // dB per second while held
+    const sA=Math.min(1,Math.max(0,(A-0.12)/0.2)),sD=Math.min(1,Math.max(0,(rate+7)/6)),sL=Math.min(1,Math.max(0,(d-0.6)/1.6));
+    v=0.42*sA+0.4*sD+0.18*sL;
+    // its loudness through the note, to follow the recording's own swell
+    step=Math.max(0.08,d/60);C=[];for(let t=o.s-0.04;t<E;t+=step){let m=0;for(let f=Math.round(t*FPS);f<Math.round((t+step)*FPS);f++)m=Math.max(m,L(f));C.push(m)}
+    const mx=Math.max(...C,1e-9);C=C.map((x,i)=>{const a=C[Math.max(0,i-1)],b=C[Math.min(C.length-1,i+1)];return Math.min(1,(a+2*x+b)/4/mx)});
+    for(let i=1;i<C.length;i++)if(C[i]<0.3&&i*step>A+0.1)C[i]=Math.max(0.3,C[i]); // keep holding where other notes cover it
+    const le=L(Math.round(E*FPS)),lt=L(Math.round((E+0.3)*FPS));if(le>0&&lt>0&&lt<le)rel=Math.min(1.2,Math.max(0.15,0.3/Math.log(le/lt)))}}
+  sc.set(o,{v,A,C,step,rel,E});o.strV=v}
+ // notes started together lean the same way
+ const out=new Map();for(const o of P){const a=sc.get(o);if(!a)continue;let s=a.v*2,w=2;for(const q of P){if(q===o||!q.n)continue;if(q.s>o.s+0.15)break;const qd=sc.get(q).E-q.s,od=sc.get(o).E-o.s;if(Math.abs(q.s-o.s)<0.12&&qd>=0.35&&qd>od*0.6&&qd<od*1.6){s+=sc.get(q).v;w++}}out.set(o,s/w)}
+ // where the strings usually sit (a split point), only for close calls
+ let best=null,bA=0;for(let k=36;k<=84;k++){let ok=0,all=0;for(const[o,v]of out){if(Math.abs(v-0.42)<0.1)continue;all++;if((v>0.42)===(o.n<k))ok++}if(all>8&&ok/all>bA){bA=ok/all;best=k}}
+ let ns=0;for(const o of P){if(!o.n)continue;let v=out.get(o)||0;if(best!=null&&bA>0.8&&Math.abs(v-0.42)<0.1)v+=o.n<best?0.05:-0.05;const a=sc.get(o);o.str=v>0.42;o.strA=a.A;o.strC=a.C;o.strStep=a.step;o.strRel=a.rel;o.strE=o.str?a.E:o.e;if(o.str)ns++}
+ STRS={src:P,ns,np:P.length,split:best};return STRS}
+function strVoice(n,d,vel,o){const t=ctx.currentTime+TAT,f=440*2**((n-69)/12),env=ctx.createGain(),rel=o.strRel||0.3,end=t+d;env.connect(master);
+ const C=o.strC,step=o.strStep||0.1,A=Math.min(0.8,Math.max(0.03,o.strA||0.1));env.gain.setValueAtTime(0,t);
+ if(C&&C.length>1){let lastT=t;for(let i=0;i<C.length;i++){const ti=t+Math.max(A*(i?1:0.9),i*step);if(ti>=end)break;if(ti>lastT){env.gain.linearRampToValueAtTime(C[i],ti);lastT=ti}}}
+ else{env.gain.linearRampToValueAtTime(1,t+A)}
+ env.gain.setTargetAtTime(0,end,rel/3);
+ const key=13;if(playSample(key,n,d+rel*2,vel,'lead',env))return;spLoad(key);
+ const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=Math.min(5000,f*6);lp.connect(env);const a=vel/127*0.07;
+ for(const dt of[-7,0,7]){const os=ctx.createOscillator(),g=ctx.createGain();os.type='sawtooth';os.frequency.value=f;os.detune.value=dt;g.gain.value=a;os.connect(g).connect(lp);os.start(t);os.stop(end+rel*2)}}
 function recVoice(n,d,vel,o){const R=recTone(),t=ctx.currentTime+TAT,f=440*2**((n-69)/12);
  // ring for as long as the note keeps sounding in the recording (at least as long as it is held)
  let dd=d;if(o&&o.e>o.s&&typeof heldEnd==='function'){const he=heldEnd(o,parts.piano||[]);dd=Math.max(d,d*(he-o.s)/(o.e-o.s))}
@@ -1586,6 +1626,7 @@ function recVoice(n,d,vel,o){const R=recTone(),t=ctx.currentTime+TAT,f=440*2**((
  os.connect(lp);os2.connect(lp);lp.connect(g).connect(master);os.start(t);os2.start(t);os.stop(end+rel*2);os2.stop(end+rel*2)}
 function voice(n,d,vel,kk,o){kk=kk||st.preset;
 if(!ctx||+$('syn').value<=0)return;
+if(kk==='piano'&&strMode()&&o){strSplit();if(o.str){strVoice(n,d*Math.max(1,(o.strE-o.s)/Math.max(0.05,o.e-o.s)),vel,o);return}const key=kindFor('piano');if(key!=null){if(playSample(key,n,d,vel,'piano'))return;spLoad(key)}}
 if(kk==='piano'&&(kindSel.piano==='rec'||(o&&o.held))){recVoice(n,d,vel,o);return}
 {const own=o&&o.kind!=null&&kk==='guitar'&&(!kindSel.guitar||kindSel.guitar==='auto'),key=own?o.kind:kindFor(kk);if(key!=null){if(playSample(key,n,d,vel,kk,own&&o.g==='crunch'?crunchIn():null))return;spLoad(key)}}
 const k=kk,t=ctx.currentTime+TAT,f=440*2**((n-69)/12),a=vel/127*0.22,g=ctx.createGain();g.connect(master);const rel=t+Math.max(d,.08),end=rel+.6;
@@ -1654,19 +1695,20 @@ g.fillStyle='rgba(255,255,255,.06)';for(let n=lo;n<=hi;n++)if(n%12===0)g.fillRec
 const act={};
 g.save();g.beginPath();g.rect(0,0,W,kbT);g.clip();
 g.font='600 11px Inter,sans-serif';g.textAlign='center';
+const SPM=st.preset==='piano'&&strMode();if(SPM)strSplit();const LF=o=>SPM?!!o.str:o.n<split;
 const RP=repIndex(notes),HS=$('heldShow')&&$('heldShow').checked,held={};
-for(const o of notes){if(o.s>t+look)break;const he=HS?heldEnd(o,notes):o.e;if(he<t-0.05)continue;const k=kx[o.n];if(!k)continue;
-if(o.s<=t&&o.e>t)act[o.n]=o;else if(HS&&o.e<=t&&he>t&&!act[o.n])held[o.n]=o;
-if(HS&&he>o.e+0.05){const ya=kbT-(o.e-t)*pps,yb=kbT-(he-t)*pps;g.globalAlpha=0.28;g.fillStyle=o.n<split?'#5cb8ff':'#ff8a5c';rr(k[0]+k[1]*0.3,yb,k[1]*0.4,Math.max(2,ya-yb),2);g.globalAlpha=1}
-if(o.e<t-0.05)continue;
-const y1=kbT-(o.s-t)*pps,y0=kbT-(o.e-t)*pps,left=o.n<split;
+for(const o of notes){if(o.s>t+look)break;const oe=SPM&&o.str?o.strE:o.e,he=HS?Math.max(oe,heldEnd(o,notes)):oe;if(he<t-0.05)continue;const k=kx[o.n];if(!k)continue;
+if(o.s<=t&&oe>t)act[o.n]=o;else if(HS&&oe<=t&&he>t&&!act[o.n])held[o.n]=o;
+if(HS&&he>oe+0.05){const ya=kbT-(oe-t)*pps,yb=kbT-(he-t)*pps;g.globalAlpha=0.28;g.fillStyle=LF(o)?'#5cb8ff':'#ff8a5c';rr(k[0]+k[1]*0.3,yb,k[1]*0.4,Math.max(2,ya-yb),2);g.globalAlpha=1}
+if(oe<t-0.05)continue;
+const y1=kbT-(o.s-t)*pps,y0=kbT-(oe-t)*pps,left=LF(o);
 g.fillStyle=shadeCol(left?(BLK[o.n%12]?'#2f8fd6':'#5cb8ff'):(BLK[o.n%12]?'#e2643a':'#ff8a5c'),(RP.get(o)||0)%2?-0.28:0);
 if(o.fill)g.globalAlpha=0.5;rr(k[0]+1,y0,k[1]-2,Math.max(3,y1-y0-1),4);g.globalAlpha=1;
 if(showN&&k[1]>=16&&y1-y0>18&&y1>14){g.fillStyle='#2a0915';g.fillText(NAMES[o.n%12],k[0]+k[1]/2,Math.min(y1,kbT)-6)}}
 g.restore();
-for(let n=lo;n<=hi;n++){if(BLK[n%12])continue;const[x,w]=kx[n];g.fillStyle=act[n]?keyCol(act[n],n<split?'#5cb8ff':'#ff8a5c',RP,t):held[n]?shadeCol(n<split?'#5cb8ff':'#ff8a5c',0.62):'#f7f0e6';g.fillRect(x+0.5,kbT,w-1,kbH-2);
+for(let n=lo;n<=hi;n++){if(BLK[n%12])continue;const[x,w]=kx[n];g.fillStyle=act[n]?keyCol(act[n],LF(act[n])?'#5cb8ff':'#ff8a5c',RP,t):held[n]?shadeCol(LF(held[n])?'#5cb8ff':'#ff8a5c',0.62):'#f7f0e6';g.fillRect(x+0.5,kbT,w-1,kbH-2);
 if(showN&&n%12===0&&w>=14){g.fillStyle='#8a7a70';g.font='500 '+Math.min(11,w*0.45)+'px Inter,sans-serif';g.textAlign='center';g.fillText(nm(n),x+w/2,H-8)}}
-for(let n=lo;n<=hi;n++){if(!BLK[n%12])continue;const[x,w]=kx[n];g.fillStyle=act[n]?keyCol(act[n],n<split?'#2f8fd6':'#e2643a',RP,t):held[n]?shadeCol(n<split?'#2f8fd6':'#e2643a',-0.45):'#1d1214';g.fillRect(x,kbT,w,kbH*0.62)}
+for(let n=lo;n<=hi;n++){if(!BLK[n%12])continue;const[x,w]=kx[n];g.fillStyle=act[n]?keyCol(act[n],LF(act[n])?'#2f8fd6':'#e2643a',RP,t):held[n]?shadeCol(LF(held[n])?'#2f8fd6':'#e2643a',-0.45):'#1d1214';g.fillRect(x,kbT,w,kbH*0.62)}
 g.fillStyle='#e8553a';g.fillRect(0,kbT-3,W,3);
 }
 function lanesBg(n,kbT){g.fillStyle='#2a0915';g.fillRect(0,0,W,H);const lw=W/n;g.fillStyle='rgba(255,255,255,.05)';for(let i=1;i<n;i++)g.fillRect(i*lw,0,1,kbT);return lw}
