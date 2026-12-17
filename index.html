@@ -108,7 +108,7 @@ label.row span{display:flex;justify-content:space-between;gap:8px}
 label.row em{font-style:normal;color:var(--mute);font-weight:400}
 .card select{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:0 10px;font-size:16px}
 .chk{display:flex;align-items:center;gap:10px;min-height:44px;font-size:15px}
-.chk input{width:20px;height:20px;accent-color:var(--acc)}
+.chk input{width:20px;height:20px;flex:none;accent-color:var(--acc)}
 .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .stats div{display:grid}
 .stats b{font:700 26px/1.1 Sora,Inter,sans-serif}
@@ -125,6 +125,11 @@ body:not(.devmode) .dev{display:none!important}
 <input class="vh" id="file" type="file" accept="audio/*,video/*">
 <b>Choose an audio or video file</b>
 <span class="hint">or drop one here · MP3, WAV, M4A, MP4</span>
+</label>
+<label class="drop" id="scoreDrop" style="margin-top:8px">
+<input class="vh" id="scoreFile" type="file" accept=".musicxml,.xml,.mxl,.mid,.midi,application/vnd.recordare.musicxml+xml,application/vnd.recordare.musicxml,audio/midi,audio/x-midi">
+<b>Or load sheet music</b>
+<span class="hint">MusicXML (.musicxml, .mxl) or MIDI (.mid) · plays exactly what is written</span>
 </label>
 <p id="fname">Now showing: a demo tune made in your browser.</p>
 <button class="btn main" id="rec">Record with microphone</button>
@@ -710,7 +715,7 @@ const thd=DTH.map(d=>thAt(d,'drums')),gap=Math.max(2,Math.round((FILT.drumGap||0
 for(let f=0;f<T;f++){const v=M.drums[f*5+c];if(v<=thd[c](f))continue;const a=f?M.drums[(f-1)*5+c]:v,b=f<T-1?M.drums[(f+1)*5+c]:v;if(v<a||v<b||f-pf<gap)continue;
 out.push({d:DORD[c],s:f/MFPS,e:f/MFPS+0.12,v:Math.min(127,Math.round(40+87*v))});pf=f}}
 return out.sort((a,b)=>a.s-b.s)}
-function redecode(k){if(!modelOut)return;let ns=k==='drums'?decodeDrums():decodeFam(k);
+function redecode(k){if(SCORE){parts[k]=(SCORE[k]||[]).map(o=>({...o}));if(st.preset===k){notes=parts[k];syncModel();applyPolish()}return}if(!modelOut)return;let ns=k==='drums'?decodeDrums():decodeFam(k);
 const tp=findTempo(ns);if(snapM[k]&&tp){snapNotes(ns,tp);ns.sort((a,b)=>a.s-b.s||(a.n||0)-(b.n||0))}
 loudnessToVel(ns,k==='drums');
 if(PRE[k].tun)assignFrets(ns,PRE[k].tun);
@@ -844,7 +849,7 @@ setOrg();syncCtl();
 let url=null;
 function setSrc(blob){if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(blob);au.src=url;origBlob=blob;VS.cur=null}
 async function loadFile(file){
-if(!file)return;const my=++job;au.pause();
+if(!file)return;SCORE=null;const my=++job;au.pause();
 busy('Opening '+file.name+'…',0);
 try{
 const ab=await new OfflineAudioContext(1,1,44100).decodeAudioData(await file.arrayBuffer());
@@ -879,7 +884,7 @@ for(let i=0;i<x.length;i++){const s=Math.max(-1,Math.min(1,x[i]));v.setInt16(p,s
 return new Blob([b],{type:'audio/wav'});
 }
 async function demo(){
-const my=++job;au.pause();busy('Building the demo tune…',0);
+SCORE=null;const my=++job;au.pause();busy('Building the demo tune…',0);
 const len=17*SR,oc=new OfflineAudioContext(1,len,SR);
 const wave=oc.createPeriodicWave(new Float32Array([0,1,.45,.25,.15,.08,.04]),new Float32Array(7));
 const hit=(n,t,d,a)=>{const o=oc.createOscillator(),g=oc.createGain();o.setPeriodicWave(wave);o.frequency.value=440*2**((n-69)/12);
@@ -895,6 +900,85 @@ const ab16=new AudioBuffer({length:x.length,sampleRate:SR,numberOfChannels:1});a
 origAB=ab16;vReset();setSrc(wav(x));job--;await run(x,x16);
 }
 $('demo').addEventListener('click',demo);
+
+/* ---------- sheet music in: MusicXML or MIDI, played exactly as written ---------- */
+let SCORE=null;
+const FAM_OF_PROG=p=>p<16?'piano':p<24?'lead':p<32?'guitar':p<40?'bass':(p>=52&&p<=54)?'voice':'lead';
+const FAM_OF_NAME=t=>{t=(t||'').toLowerCase();return /drum|percus/.test(t)?'drums':/bass(?!oon)/.test(t)?'bass':/guitar/.test(t)?'guitar':/voice|vocal|sopran|alto|tenor|baritone|choir|chorus/.test(t)?'voice':/piano|keyboard|klavier|pianoforte/.test(t)?'piano':/organ|violin|viola|cello|string|flute|clarinet|oboe|bassoon|sax|trumpet|horn|trombone|tuba|synth|harp/.test(t)?'lead':'piano'};
+const GM_DRUM=n=>[35,36].includes(n)?'kick':[37,38,39,40].includes(n)?'snare':[42,44,46,51,53,59].includes(n)?'hat':[41,43,45,47,48,50].includes(n)?'tom':[49,52,55,57].includes(n)?'crash':null;
+async function unzipFirst(buf){const u=new Uint8Array(buf),dv=new DataView(buf);let e=u.length-22;while(e>0&&dv.getUint32(e,true)!==0x06054b50)e--;if(e<=0)throw new Error('not a zip');
+ const n=dv.getUint16(e+10,true);let p=dv.getUint32(e+16,true);const files={};
+ for(let i=0;i<n;i++){const meth=dv.getUint16(p+10,true),csz=dv.getUint32(p+20,true),nl=dv.getUint16(p+28,true),xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),lo=dv.getUint32(p+42,true);
+  const name=new TextDecoder().decode(u.subarray(p+46,p+46+nl));files[name]={meth,csz,lo};p+=46+nl+xl+cl}
+ const read=async f=>{const L=f.lo,ln=dv.getUint16(L+26,true),lx=dv.getUint16(L+28,true),d=u.subarray(L+30+ln+lx,L+30+ln+lx+f.csz);
+  if(f.meth===0)return new TextDecoder().decode(d);const ds=new Blob([d]).stream().pipeThrough(new DecompressionStream('deflate-raw'));return await new Response(ds).text()};
+ let root=null;if(files['META-INF/container.xml']){const c=await read(files['META-INF/container.xml']);const m=c.match(/full-path="([^"]+)"/);if(m)root=m[1]}
+ if(!root||!files[root])root=Object.keys(files).find(k=>!k.startsWith('META-INF')&&/\.(musicxml|xml)$/i.test(k));if(!root)throw new Error('no score in the file');return read(files[root])}
+function parseMusicXML(txt){const doc=new DOMParser().parseFromString(txt,'application/xml');if(doc.querySelector('parsererror'))throw new Error('not MusicXML');
+ const kids=(el,tag)=>[...el.children].filter(c=>c.tagName===tag),one=(el,tag)=>kids(el,tag)[0],num=(el,tag,d)=>{const x=el&&one(el,tag);return x?+x.textContent:d};
+ const info={};for(const sp of doc.querySelectorAll('part-list > score-part')){const prog=sp.querySelector('midi-instrument midi-program'),nm=(sp.querySelector('part-name')||{}).textContent||'',ins=(sp.querySelector('score-instrument instrument-name')||{}).textContent||'';
+  info[sp.getAttribute('id')]={fam:prog?FAM_OF_PROG(+prog.textContent-1):FAM_OF_NAME(nm+' '+ins),name:nm}}
+ const parts=[...doc.querySelectorAll('score-partwise > part')];if(!parts.length)throw new Error('only part-by-part MusicXML is read');
+ // the timeline (bar starts in seconds) from the first part: bar lengths and tempo marks
+ let tempo=120,beats=4,beatType=4,div=1,t=0;const bars=[];let firstTempo=null;
+ for(const m of kids(parts[0],'measure')){let cur=0,max=0,tm=null;
+  for(const el of m.children){if(el.tagName==='attributes'){div=num(el,'divisions',div);const ti=one(el,'time');if(ti){beats=num(ti,'beats',beats);beatType=num(ti,'beat-type',beatType)}}
+   if(el.tagName==='direction'||el.tagName==='sound'){const snd=el.tagName==='sound'?el:el.querySelector('sound');if(snd&&snd.getAttribute('tempo')&&tm==null)tm=+snd.getAttribute('tempo')}
+   if(el.tagName==='note'){if(one(el,'grace'))continue;if(!one(el,'chord')){cur+=num(el,'duration',0);max=Math.max(max,cur)}}
+   if(el.tagName==='backup')cur-=num(el,'duration',0);if(el.tagName==='forward'){cur+=num(el,'duration',0);max=Math.max(max,cur)}}
+  if(tm){tempo=tm;if(firstTempo==null)firstTempo=tm}const qn=(max||beats*div*4/beatType)/div,sec=qn*60/tempo;bars.push({t,tempo});t+=sec}
+ const out={},STEP={C:0,D:2,E:4,F:5,G:7,A:9,B:11};
+ for(const P of parts){const I=info[P.getAttribute('id')]||{fam:'piano'},fam=I.fam;let dv=1,tr=0;const open={};const L=out[fam]=out[fam]||[];
+  kids(P,'measure').forEach((m,mi)=>{const B=bars[mi]||bars[bars.length-1],spq=60/B.tempo;let cur=0,last=0;
+   for(const el of m.children){if(el.tagName==='attributes'){dv=num(el,'divisions',dv);const x=one(el,'transpose');if(x)tr=num(x,'chromatic',0)+12*num(x,'octave-change',0)}
+    if(el.tagName==='backup')cur-=num(el,'duration',0);if(el.tagName==='forward')cur+=num(el,'duration',0);
+    if(el.tagName!=='note'||one(el,'grace'))continue;const d=num(el,'duration',0),chord=!!one(el,'chord'),at=chord?last:cur;if(!chord){last=cur;cur+=d}
+    const pi=one(el,'pitch'),un=one(el,'unpitched');if(one(el,'rest')||(!pi&&!un))continue;
+    const s0=B.t+at/dv*spq,e0=B.t+(at+d)/dv*spq,vel=el.getAttribute('dynamics')?Math.min(127,Math.round(+el.getAttribute('dynamics')*0.9)):80;
+    if(fam==='drums'||un){(out.drums=out.drums||[]).push({d:'snare',s:s0,e:s0+0.1,v:vel});continue}
+    const n=12*(num(pi,'octave',4)+1)+STEP[(one(pi,'step')||{}).textContent||'C']+num(pi,'alter',0)+tr;
+    const ties=[...el.querySelectorAll('tie')].map(x=>x.getAttribute('type'));
+    if(ties.includes('stop')&&open[n]){open[n].e=e0;if(!ties.includes('start'))delete open[n];continue}
+    const o={n,s:s0,e:e0,v:vel};L.push(o);if(ties.includes('start'))open[n]=o}})}
+ for(const k in out)out[k].sort((a,b)=>a.s-b.s);
+ return{parts:out,tempo:firstTempo||120,beats:beatType===8&&beats%3===0?beats/3:beats,title:(doc.querySelector('work-title,movement-title')||{}).textContent||''}}
+function parseMidiFile(buf){const b=new Uint8Array(buf);let p=0;const u32=()=>{const v=(b[p]<<24|b[p+1]<<16|b[p+2]<<8|b[p+3])>>>0;p+=4;return v},u16=()=>{const v=b[p]<<8|b[p+1];p+=2;return v},vl=()=>{let v=0,c;do{c=b[p++];v=(v<<7)|(c&127)}while(c&128);return v};
+ if(String.fromCharCode(b[0],b[1],b[2],b[3])!=='MThd')throw new Error('not MIDI');p=8;u16();const ntr=u16(),div=u16();p=14;const ev=[],tempos=[[0,500000]];let ts=4;
+ for(let t=0;t<ntr;t++){while(p<b.length-4&&String.fromCharCode(b[p],b[p+1],b[p+2],b[p+3])!=='MTrk')p++;if(p>=b.length-4)break;p+=4;const len=u32(),end=p+len;let tick=0,rs=0;const prog=new Array(16).fill(0);
+  while(p<end){tick+=vl();let st=b[p];if(st<128)st=rs;else p++;rs=st;const ty=st&0xf0,ch=st&15;
+   if(st===0xff){const m=b[p++],l=vl();if(m===0x51)tempos.push([tick,b[p]<<16|b[p+1]<<8|b[p+2]]);if(m===0x58)ts=b[p];p+=l}else if(st===0xf0||st===0xf7)p+=vl();
+   else if(ty===0x90||ty===0x80){const n=b[p],v=b[p+1];p+=2;ev.push([tick,ty===0x90&&v>0?1:0,ch,n,v,prog[ch]])}
+   else if(ty===0xc0){prog[ch]=b[p++]}else if(ty===0xd0)p+=1;else p+=2}p=end}
+ tempos.sort((a,c)=>a[0]-c[0]);const sec=tk=>{let s=0,lt=0,us=500000;for(const [t,v] of tempos){if(t>=tk)break;s+=(t-lt)*us/div/1e6;lt=t;us=v}return s+(tk-lt)*us/div/1e6};
+ ev.sort((a,c)=>a[0]-c[0]||a[1]-c[1]);const open={},out={};
+ for(const [tk,on,ch,n,v,pg] of ev){const key=ch+':'+n;if(on){if(ch===9){const d=GM_DRUM(n);if(d)(out.drums=out.drums||[]).push({d,s:sec(tk),e:sec(tk)+0.1,v});continue}
+   if(open[key])open[key].e=sec(tk);const o={n,s:sec(tk),e:sec(tk)+0.3,v,fam:FAM_OF_PROG(pg)};open[key]=o;(out[o.fam]=out[o.fam]||[]).push(o)}
+  else if(open[key]){open[key].e=Math.max(open[key].s+0.03,sec(tk));delete open[key]}}
+ for(const k in out){out[k].forEach(o=>delete o.fam);out[k].sort((a,c)=>a.s-c.s)}
+ return{parts:out,tempo:Math.round(60e6/(tempos.find(x=>x[0]===0&&x!==tempos[0])||tempos[tempos.length>1?1:0])[1]),beats:ts||4,title:''}}
+async function loadScore(file){if(!file)return;const my=++job;au.pause();busy('Reading '+file.name+'…',0);
+ try{const buf=await file.arrayBuffer(),nm=file.name.toLowerCase();let S;
+  if(/\.midi?$/.test(nm))S=parseMidiFile(buf);else if(/\.mxl$/.test(nm))S=parseMusicXML(await unzipFirst(buf));else S=parseMusicXML(new TextDecoder().decode(buf));
+  const fams=Object.keys(S.parts).filter(k=>S.parts[k].length);if(!fams.length)throw new Error('no notes found');
+  let end=0;for(const k of fams)for(const o of S.parts[k])end=Math.max(end,o.e);end=Math.min(480,end+1.5);
+  busy('Playing the score into sound…',0.05);
+  // the score as sound (so the original track, timing and everything else work as with a recording)
+  const len=Math.ceil(end*SR),oc=new OfflineAudioContext(1,len,SR),wave=oc.createPeriodicWave(new Float32Array([0,1,.45,.25,.15,.08,.04]),new Float32Array(7));
+  for(const k of fams){if(k==='drums')continue;for(const o of S.parts[k]){if(o.s>=end)continue;const t=o.s,d=Math.max(0.08,Math.min(4,o.e-o.s)),a=0.06+0.12*(o.v||80)/127,os=oc.createOscillator(),g=oc.createGain();
+   os.setPeriodicWave(wave);os.frequency.value=440*2**((o.n-69)/12);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(a,t+.006);g.gain.exponentialRampToValueAtTime(a*.3,t+d);g.gain.linearRampToValueAtTime(0,t+d+.08);
+   os.connect(g).connect(oc.destination);os.start(t);os.stop(t+d+.1)}}
+  const r=await oc.startRendering();if(my!==job)return;const x=r.getChannelData(0);let mx=0;for(const v of x)if(Math.abs(v)>mx)mx=Math.abs(v);if(mx>0)for(let i=0;i<x.length;i++)x[i]*=0.9/mx;
+  const ab=new AudioBuffer({length:x.length,sampleRate:SR,numberOfChannels:1});ab.copyToChannel(x,0);const x16=await to16k(ab,x.length/SR);if(my!==job)return;
+  base=(S.title||file.name.replace(/\.[^.]+$/,''));songKey='score|'+file.name+'|'+file.size;EDUNDO.length=0;edSel=null;edLoad();
+  $('fname').textContent='Now showing: sheet music '+file.name+' (played exactly as written)';
+  SCORE={};for(const k of ['piano','guitar','bass','voice','lead','drums'])SCORE[k]=S.parts[k]||[];
+  SH.bpm=Math.round(S.tempo)||120;SH.auto=SH.bpm;SH.beat0=0;SH.meterSel=[2,3,4].includes(S.beats)?S.beats:0;SH.meterAuto=S.beats||4;SH.beats=SH.meterSel||SH.meterAuto;
+  if($('shMeter'))$('shMeter').value=String(SH.meterSel);if($('shBpm'))$('shBpm').value=SH.bpm;
+  origAB=ab;vReset();setSrc(wav(x));job--;await run(x,x16);
+  for(const k in SCORE)parts[k]=SCORE[k].map(o=>({...o}));setView(fams.includes(st.preset)?st.preset:fams.find(k=>k!=='drums')||fams[0]);
+  if(!SH.on)$('shShow').click();else shRender();
+ }catch(e){SCORE=null;busy('That sheet music couldn\'t be read ('+(e.message||e)+'). Use MusicXML (.musicxml or .mxl) or MIDI (.mid).',0)}}
+$('scoreFile').addEventListener('change',e=>{loadScore(e.target.files[0]);e.target.value=''});
 
 /* ---------- matching the recording: tone and loudness ---------- */
 let toneA=null,toneB=null,eqLo=null,eqMid=null,eqHi=null,autoToneHz=8000;
@@ -1535,7 +1619,7 @@ const mo=$('shMeter').options[0];if(mo)mo.textContent='Automatic ('+SH.meterAuto
 $('shTabRow').hidden=!PRE[st.preset].tun;if(dl||!$('shXml').hidden)$('shTabTxt').hidden=!PRE[st.preset].tun;
 const D=shBuild();if(!D){box.innerHTML='';return}shMarkTies(D);SH.data=D;if(SH.playOn){SH.orig=SH.orig&&SH.orig.k===st.preset?SH.orig:null;if(SH.orig)notes=SH.orig.notes;shPlayApply()}
 const W=Math.max(320,Math.min(1100,box.clientWidth||600));box.innerHTML=shSVG(D,W);
-$('shInfo').textContent=`${D.part}: ${D.nBars} bars of ${D.beats}/4 in ${D.key.name}, ${D.bpm} beats per minute`+(D.bpm===SH.auto?' (detected)':'')+(D.chords.length?`, ${D.chords.length} chord changes`:'')+'.'}
+$('shInfo').textContent=`${D.part}: ${D.nBars} bars of ${D.beats}/4 in ${D.key.name}, ${D.bpm} beats per minute`+(D.bpm===SH.auto?(SCORE?' (from the sheet)':' (detected)'):'')+(D.chords.length?`, ${D.chords.length} chord changes`:'')+'.'}
 // the playback line on the sheet: which bar and how far into it, from the song's time; the sheet scrolls to keep it in view while playing
 function shCursor(){requestAnimationFrame(shCursor);const D=SH.data,box=$('sheetBox');if(!SH.on||!D||!D._geo||!box)return;const ln=box.querySelector('#shCur');if(!ln)return;
  const G=D._geo,t=au.currentTime||0,pos=(t-D.b0)/D.step/D.bar,bar=Math.floor(pos);if(bar<0||bar>=D.nBars){ln.setAttribute('x1',-9);ln.setAttribute('x2',-9);return}
@@ -1684,7 +1768,7 @@ const z=await blobZip(fs);done();let data=z;try{if(dl)data=new Uint8Array(await 
 $('glines').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;gSel=b.dataset.g||null;applyPolish();stats();lastT=au.currentTime||0});
 $('vsnd').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='vDl'){vDownload();return}
 const on=b.dataset.m==='1';ensureCtx();if(on&&!await vSeparate()){vBar();return}VS.on=on;vRoute(true);vBar()});
-window.__vs={shGeo:()=>{const D=SH.data;return D&&D._geo?{...D._geo,vbw:document.querySelector('#sheetBox svg').viewBox.baseVal.width,nBars:D.nBars}:null},shPlay:on=>{$('shPlay').checked=on;$('shPlay').dispatchEvent(new Event('change'));return{on:SH.playOn,n:notes.length,sheet:!!(notes[0]&&notes[0].sheet)}},pModel:async u=>{MODEL7_URL=u;MW7=null;piano7Off();await new Promise(r=>setTimeout(r,500));await ensurePiano7();return MODEL7_URL},p8th:v=>{P8_TH=v;redecode('piano')},snapInfo:()=>attackSnap.last,setBias:b=>{SNAP_BIAS=b},truthErr:(T,part)=>{const ns=(part?parts[part]:notes).filter(o=>!o.d),errs=[];let miss=0;
+window.__vs={score:()=>SCORE?Object.fromEntries(Object.entries(SCORE).map(([k,v])=>[k,v.length])):null,shGeo:()=>{const D=SH.data;return D&&D._geo?{...D._geo,vbw:document.querySelector('#sheetBox svg').viewBox.baseVal.width,nBars:D.nBars}:null},shPlay:on=>{$('shPlay').checked=on;$('shPlay').dispatchEvent(new Event('change'));return{on:SH.playOn,n:notes.length,sheet:!!(notes[0]&&notes[0].sheet)}},pModel:async u=>{MODEL7_URL=u;MW7=null;piano7Off();await new Promise(r=>setTimeout(r,500));await ensurePiano7();return MODEL7_URL},p8th:v=>{P8_TH=v;redecode('piano')},snapInfo:()=>attackSnap.last,setBias:b=>{SNAP_BIAS=b},truthErr:(T,part)=>{const ns=(part?parts[part]:notes).filter(o=>!o.d),errs=[];let miss=0;
  for(const [n,t] of T){let b=null;for(const o of ns)if(o.n===n&&Math.abs(o.s-t)<0.15&&(b==null||Math.abs(o.s-t)<Math.abs(b.s-t)))b=o;if(b)errs.push(Math.round((b.s-t)*1000));else miss++}
  errs.sort((a,b)=>a-b);const q=p=>errs.length?errs[Math.min(errs.length-1,Math.floor(p*errs.length))]:null,ab=errs.map(Math.abs).sort((a,b)=>a-b);
  return{matched:errs.length,miss,median:q(0.5),p10:q(0.1),p90:q(0.9),absMed:ab[ab.length>>1],abs90:ab[Math.floor(ab.length*0.9)],within20:Math.round(ab.filter(v=>v<=20).length/ab.length*100)}},sjLog:()=>({ovt:overtoneDrop.last,ovtLog:(overtoneDrop.log||[]).slice(-20),n:strikeJoin.last,log:(strikeJoin.log||[]).slice(-30)}),pfNoteDbg:i=>{const o=PF.played[i][1];const x=lastX16,f0=440*Math.pow(2,(o.n-69)/12),T0=o.s-0.2,lg=[];for(let k=0;k<=46;k++)lg.push(+Math.log(pfPitchE(x,Math.round((T0+k*0.01)*16000),f0,1024)+1e-10).toFixed(1));return{n:o.n,s:o.s,lg,r:pfNoteCheck(o),len:x.length/16000}},pfTest:m=>{let c=0;if(m==='shift')notes.forEach((o,i)=>{if(!o.d&&i%2==0){o.s+=0.1;o.e+=0.1;c++}});if(m==='ghost'){for(let t=0.7;t<20;t+=1.3){notes.push({n:40+Math.round(t*7)%30,s:t,e:t+0.3,v:80});c++}}if(m==='held'){const add=[];for(const o of notes)if(!o.d&&o.e-o.s>0.8){add.push({n:o.n,s:o.s+0.5,e:o.e,v:o.v});o.e=o.s+0.5;c++}notes.push(...add)}notes.sort((a,b)=>a.s-b.s);return c},pfNC:()=>{const C=pfNotesCheck(30000);return C&&{n:C.all.length,on:C.on.length,late:C.late.length,early:C.early.length,held:C.held.length,none:C.none.length,med:C.offs.length?pfQ(C.offs,0.5):null}},pfDelay:ms=>{PF_TEST_DELAY=ms},_pf:()=>({PF,ctx,master}),pfCal:async()=>{ensureCtx();if(!PF.on)pfStart();await new Promise(r=>setTimeout(r,800));const out=[];
