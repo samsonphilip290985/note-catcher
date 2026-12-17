@@ -164,6 +164,8 @@ body:not(.devmode) .dev{display:none!important}
 <label class="row"><span>Sensitivity in busy parts <em id="sensFV"></em></span><input id="sensF" type="range" min="-0.4" max="0.4" step="0.05" value="0.2"></label>
 <p>The app blends between the two as the music gets busier or calmer. Stray notes in calm passages? Lower the first. Missing notes in fast runs? Raise the second.</p>
 <label class="chk"><input type="checkbox" id="p7On" checked> Piano notes from the round 8 piano model (many pianos)</label>
+<label class="chk"><input type="checkbox" id="tkOn"> Best piano notes: Transkun (much more accurate in tests; one-time 57 MB download, then a few minutes per song)</label>
+<p class="hint" id="tkTxt" style="margin:0 0 6px"></p>
 <label class="chk"><input type="checkbox" id="mSnap"> Snap notes to the beat</label>
 <p id="mFix"></p>
 </div>
@@ -725,7 +727,8 @@ const thd=DTH.map(d=>thAt(d,'drums')),gap=Math.max(2,Math.round((FILT.drumGap||0
 for(let f=0;f<T;f++){const v=M.drums[f*5+c];if(v<=thd[c](f))continue;const a=f?M.drums[(f-1)*5+c]:v,b=f<T-1?M.drums[(f+1)*5+c]:v;if(v<a||v<b||f-pf<gap)continue;
 out.push({d:DORD[c],s:f/MFPS,e:f/MFPS+0.12,v:Math.min(127,Math.round(40+87*v))});pf=f}}
 return out.sort((a,b)=>a.s-b.s)}
-function redecode(k){if(SCORE){parts[k]=(SCORE[k]||[]).map(o=>({...o}));if(st.preset===k){notes=parts[k];syncModel();applyPolish()}return}if(!modelOut)return;let ns=k==='drums'?decodeDrums():decodeFam(k);
+function redecode(k){if(SCORE){parts[k]=(SCORE[k]||[]).map(o=>({...o}));if(st.preset===k){notes=parts[k];syncModel();applyPolish()}return}
+if(k==='piano'&&typeof tkReady==='function'&&tkReady()){let ns=TK.notes.map(o=>({...o}));mInfo[k]='Piano notes found by Transkun ('+ns.length+').';ns=edReplay(k,ns);parts[k]=ns;noteDyn(k,ns);heldPre(ns);if(st.preset===k){notes=ns;syncModel();applyPolish()}return}if(!modelOut)return;let ns=k==='drums'?decodeDrums():decodeFam(k);
 const tp=findTempo(ns);if(snapM[k]&&tp){snapNotes(ns,tp);ns.sort((a,b)=>a.s-b.s||(a.n||0)-(b.n||0))}
 loudnessToVel(ns,k==='drums');
 if(PRE[k].tun)assignFrets(ns,PRE[k].tun);
@@ -872,7 +875,7 @@ const r=await oc.startRendering();if(my!==job)return;
 const x16=await to16k(ab,d);if(my!==job)return;
 base=file.name.replace(/\.[^.]+$/,'');songKey=file.name+'|'+file.size;SH.bpm=0;EDUNDO.length=0;edSel=null;edLoad();
 $('fname').textContent='Now showing: '+file.name+(ab.duration>480?' (first 8 minutes)':'');
-origAB=ab;vReset();setSrc(file);job--;await run(r.getChannelData(0),x16);
+origAB=ab;vReset();setSrc(file);job--;await run(r.getChannelData(0),x16);if(TK.want)tkRun();
 }catch(e){busy('That file couldn\'t be read as audio. Try MP3, WAV, M4A or MP4.',0)}
 }
 $('file').addEventListener('change',e=>{loadFile(e.target.files[0]);e.target.value=''});
@@ -2143,7 +2146,7 @@ function edMod(f){const o=edSel;if(!o)return;const to={n:o.n,s:o.s,e:o.e};f(to);
 function settingsDump(){const o={app:'Note catcher',when:new Date().toISOString(),song:base||'',instrument:st.preset,time:+(au.currentTime||0).toFixed(2),speed:au.playbackRate,
  model:{piano:PMODEL,th:P8_TH,pianoModelOn:!!(p7For&&p7For===modelOut)},sens:JSON.parse(JSON.stringify(sens)),
  sheet:{on:SH.on,bpm:SH.bpm,auto:SH.auto,beat0:SH.beat0,beats:SH.beats,meterSel:SH.meterSel,playOn:!!SH.playOn},
- latencyMs:typeof ctx!=='undefined'&&ctx?{base:Math.round((ctx.baseLatency||0)*1000),out:Math.round((ctx.outputLatency||0)*1000)}:null,soundDelay:{...LAT},polish:!!polishOn,allParts:!!allParts,notes:(parts[st.preset]||[]).length,firstNotes:(parts[st.preset]||[]).filter(x=>x.n).slice(0,8).map(x=>[x.n,+x.s.toFixed(3)]),controls:{}};
+ latencyMs:typeof ctx!=='undefined'&&ctx?{base:Math.round((ctx.baseLatency||0)*1000),out:Math.round((ctx.outputLatency||0)*1000)}:null,soundDelay:{...LAT},transkun:{on:TK.want,notes:TK.notes&&TK.for===songKey?TK.notes.length:0,mode:TK.ep},polish:!!polishOn,allParts:!!allParts,notes:(parts[st.preset]||[]).length,firstNotes:(parts[st.preset]||[]).filter(x=>x.n).slice(0,8).map(x=>[x.n,+x.s.toFixed(3)]),controls:{}};
  for(const el of document.querySelectorAll('input[id],select[id]')){if(el.type==='file'||el.type==='url'||el.closest('#tuCard'))continue;o.controls[el.id]=el.type==='checkbox'?el.checked:el.value}
  try{o.learned=JSON.parse(localStorage.getItem('nc_tune')||'{}')}catch(e){}return JSON.stringify(o)}
 $('setCopy').onclick=()=>{const t=settingsDump(),a=$('setTxt');a.value=t;a.hidden=false;a.select();let ok=false;try{navigator.clipboard.writeText(t).then(()=>say('Settings copied. Paste them to Claude.'),()=>say('Select the text below and copy it.'));ok=true}catch(e){}if(!ok)say('Select the text below and copy it.')};
@@ -2160,6 +2163,92 @@ function latMeasure(){try{ensureCtx();if(ctx.state==='suspended')ctx.resume()}ca
 $('latOn').addEventListener('change',e=>{LAT.on=e.target.checked;latSave();latShow();if(LAT.on&&!LAT.ms)latMeasure()});
 $('latMs').addEventListener('input',e=>{LAT.ms=+e.target.value;latSave();$('latV').textContent=Math.round(LAT.ms)+' ms'});
 $('latMeasure').onclick=latMeasure;latShow();
+/* ---------- Transkun piano notes (optional) ----------
+   Transkun (Yujia Yan, MIT licence) run in the browser from an ONNX export, following the reference transcriber:
+   16 s segments every 8 s, gain-normalised frames, 6-window mel features, semi-CRF decoding per key, then the
+   velocity / fine onset-offset heads, and the same merging of notes across segments. */
+const TK={want:false,notes:null,for:null,busy:false,job:0,sess:null,heads:null,win:null,mel:null,ep:null};
+try{TK.want=localStorage.getItem('ncTK')==='1'}catch(e){}
+const TK_BASE='https://huggingface.co/TuesdayCrowd/transkun-onnx/resolve/main/',TK_ORT='https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
+const TK_FS=44100,TK_HOP=1024,TK_WIN=4096,TK_NM=229,TK_NC=6,TK_SYM=[-64,-67];for(let p=21;p<=108;p++)TK_SYM.push(p);
+function tkReady(){return TK.want&&TK.notes&&TK.for===songKey}
+function tkSay(t){const e=$('tkTxt');if(e)e.textContent=t}
+async function tkFetch(name,label){let c=null;try{c=await caches.open('nc-transkun-v1')}catch(e){}
+ const url=TK_BASE+name;if(c){const m=await c.match(url);if(m)return m.arrayBuffer()}
+ const r=await fetch(url);if(!r.ok)throw new Error('download failed ('+r.status+')');
+ const total=+r.headers.get('content-length')||0,rd=r.body.getReader(),parts=[];let got=0;
+ for(;;){const{done:d,value}=await rd.read();if(d)break;parts.push(value);got+=value.length;if(total)tkSay(label+' '+Math.round(got/total*100)+'%')}
+ const buf=new Uint8Array(got);let o=0;for(const p of parts){buf.set(p,o);o+=p.length}
+ if(c){try{await c.put(url,new Response(buf.slice(0)))}catch(e){}}return buf.buffer}
+async function tkLoad(){if(TK.sess)return;
+ if(!window.ort){await new Promise((res,rej)=>{const s=document.createElement('script');s.src=TK_ORT+'ort.webgpu.min.js';s.onload=res;s.onerror=()=>rej(new Error('could not load the model runner'));document.head.appendChild(s)})}
+ ort.env.wasm.wasmPaths=TK_ORT;
+ const m=await tkFetch('transkun.onnx','Downloading the Transkun piano model (once, about 57 MB):');
+ const h=await tkFetch('transkun-heads.onnx','Downloading the Transkun piano model (part 2):');
+ TK.win=new Float32Array(await tkFetch('windows.f32','Downloading settings:'));
+ const fm=new Float32Array(await tkFetch('freq2mels.f32','Downloading settings:'));
+ // the mel filters are mostly zeros: keep each filter's non-zero bins only
+ const nb=TK_WIN/2+1,mel=[];for(let j=0;j<TK_NM;j++){let a=-1,b=-1;for(let f=0;f<nb;f++)if(fm[f*TK_NM+j]!==0){if(a<0)a=f;b=f}const w=new Float32Array(a<0?0:b-a+1);for(let f=a;f>=0&&f<=b;f++)w[f-a]=fm[f*TK_NM+j];mel.push([a,w])}TK.mel=mel;
+ tkSay('Starting the Transkun piano model…');
+ const tryEP=async ep=>{TK.sess=await ort.InferenceSession.create(m,{executionProviders:[ep]});TK.heads=await ort.InferenceSession.create(h,{executionProviders:['wasm']});TK.ep=ep};
+ if(navigator.gpu){try{await tryEP('webgpu')}catch(e){TK.sess=null}}if(!TK.sess)await tryEP('wasm')}
+// in-place radix-2 complex FFT, n = 4096
+const TKF=(()=>{const n=TK_WIN,rev=new Uint32Array(n),cs=new Float64Array(n/2),sn=new Float64Array(n/2);let b=0;while((1<<b)<n)b++;
+ for(let i=0;i<n;i++){let r=0;for(let k=0;k<b;k++)if(i&(1<<k))r|=1<<(b-1-k);rev[i]=r}for(let i=0;i<n/2;i++){cs[i]=Math.cos(-2*Math.PI*i/n);sn[i]=Math.sin(-2*Math.PI*i/n)}
+ return(re,im)=>{for(let i=0;i<n;i++){const j=rev[i];if(j>i){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
+  for(let size=2;size<=n;size<<=1){const half=size>>1,step=n/size;for(let i=0;i<n;i+=size)for(let k=0;k<half;k++){const c=cs[k*step],s=sn[k*step],a=i+k,bb=a+half,tr=re[bb]*c-im[bb]*s,ti=re[bb]*s+im[bb]*c;re[bb]=re[a]-tr;im[bb]=im[a]-ti;re[a]+=tr;im[a]+=ti}}}})();
+// features of one 16 s slice: frames (half-window padding), gain normalisation over all frames, 6 windows, power, mel, log
+function tkFeatures(x){const nF=Math.ceil(x.length/TK_HOP)+1,lp=TK_WIN/2,get=i=>{const k=i-lp;return k>=0&&k<x.length?x[k]:0};
+ let s=0,s2=0;for(let t=0;t<nF;t++){const o=t*TK_HOP;for(let i=0;i<TK_WIN;i++){const v=get(o+i);s+=v;s2+=v*v}}
+ const N=nF*TK_WIN,mean=s/N,sd=Math.sqrt(Math.max(0,(s2-N*mean*mean)/(N-1)))+1e-8;
+ const out=new Float32Array(nF*TK_NM*TK_NC),re=new Float64Array(TK_WIN),im=new Float64Array(TK_WIN),pw=new Float64Array(TK_WIN/2+1),fr=new Float64Array(TK_WIN);
+ const eps=1e-5,le=Math.log(eps),sc=1/TK_WIN;
+ for(let t=0;t<nF;t++){const o=t*TK_HOP;for(let i=0;i<TK_WIN;i++)fr[i]=(get(o+i)-mean)/sd;
+  for(let c=0;c<TK_NC;c++){const w=TK.win.subarray(c*TK_WIN,(c+1)*TK_WIN);for(let i=0;i<TK_WIN;i++){re[i]=fr[i]*w[i];im[i]=0}TKF(re,im);
+   for(let f=0;f<=TK_WIN/2;f++)pw[f]=(re[f]*re[f]+im[f]*im[f])*sc;
+   for(let j=0;j<TK_NM;j++){const[a,ww]=TK.mel[j];let m=0;for(let q=0;q<ww.length;q++)m+=pw[a+q]*ww[q];out[(t*TK_NM+j)*TK_NC+c]=(Math.log(m+eps)-le)/(-le)}}}
+ return{f:out,T:nF}}
+// semi-CRF decoding of one track, backwards (as the reference viterbiBackward; the no-note score is 0)
+function tkViterbi(S,T,K,k,start){const q=new Float64Array(T),ptr=new Int32Array(T),sc=(e,b)=>S[(e*T+b)*K+k];
+ q[T-1]=Math.max(0,sc(T-1,T-1));for(let p=T-2;p>=0;p--){let best=q[p+1],sel=-1;for(let e=p+1;e<T;e++){const v=q[e]+sc(e,p);if(v>best){best=v;sel=e-p-1}}ptr[p]=sel;const d=sc(p,p);q[p]=best+(d>0?d:0)}
+ const res=[];let j=start;while(j<T-1){const sel=ptr[j];if(sc(j,j)>0)res.push([j,j]);if(sel<0)j++;else{const i=sel+j+1;res.push([j,i]);j=i}}if(sc(T-1,T-1)>0)res.push([T-1,T-1]);return res}
+const tkCB=l=>Math.abs(l)<1e-3?0.5+l/12:1/(1-Math.exp(-l))-1/l;
+async function tkSegment(x,startPos,lastFrameIdx){const F=tkFeatures(x),T=F.T;
+ const r=await TK.sess.run({featuresBatch:new ort.Tensor('float32',F.f,[1,T,TK_NM,TK_NC])});const S=r.S.data,ctx=r.ctx.data,K=TK_SYM.length,D=r.ctx.dims[2];
+ const paths=[];let N=0;for(let k=0;k<K;k++){const p=tkViterbi(S,T,K,k,startPos[k]);paths.push(p);N+=p.length}
+ const notes=[],lastP=new Array(K).fill(0);if(!N)return{notes,lastP};
+ const attr=new Float32Array(N*3*D);let n=0;for(let k=0;k<K;k++)for(const[b,e]of paths[k]){const A=(k*T+b)*D,B=(k*T+e)*D,o=n*3*D;for(let d=0;d<D;d++){const a=ctx[A+d],bb=ctx[B+d];attr[o+d]=a;attr[o+D+d]=bb;attr[o+2*D+d]=a*bb}n++}
+ const h=await TK.heads.run({attr:new ort.Tensor('float32',attr,[N,3*D])}),vl=h.velLogits.data,of=h.ofRaw.data,fd=TK_HOP/TK_FS;
+ n=0;for(let k=0;k<K;k++){let lastEnd=0;for(const[b,e]of paths[k]){let v=0,bv=-1e30;for(let i=0;i<128;i++){const z=vl[n*128+i];if(z>bv){bv=z;v=i}}
+   const c0=Math.max(-0.5,Math.min(0.5,(tkCB(of[n*4])-0.5)/0.99)),c1=Math.max(-0.5,Math.min(0.5,(tkCB(of[n*4+1])-0.5)/0.99));
+   let s=(b+c0)*fd,en=(e+c1)*fd;const hasOn=b>0||of[n*4+2]>0,hasOff=e<lastFrameIdx||of[n*4+3]>0;s=Math.max(s,lastEnd);en=Math.max(en,s+1e-8);lastEnd=en;
+   notes.push({p:TK_SYM[k],s,e:en,v,on:hasOn,off:hasOff});if(hasOff)lastP[k]=e;n++}}
+ return{notes,lastP}}
+async function tkTranscribe(mono,my){const seg=Math.ceil(16*TK_FS),stepF=Math.ceil(8*TK_FS/TK_HOP),step=stepF*TK_HOP,padB=Math.ceil(8*TK_FS);
+ const x=new Float32Array(mono.length+2*padB);x.set(mono,padB);const nS=x.length,lastFrameIdx=Math.round(seg/TK_HOP),K=TK_SYM.length;
+ let startPos=new Array(K).fill(Math.floor(8*TK_FS/TK_HOP));const byP={},nSeg=Math.ceil(nS/step);let si=0;
+ for(let i=0;i<nS;i+=step){if(my!==TK.job)return null;si++;tkSay('Transkun is finding the piano notes… '+Math.round((si-1)/nSeg*100)+'%'+(TK.ep==='wasm'?' (slower mode on this phone)':''));
+  const sl=new Float32Array(seg);sl.set(x.subarray(i,Math.min(i+seg,nS)));const beginTime=i/TK_FS-8;
+  const{notes,lastP}=await tkSegment(sl,startPos,lastFrameIdx);startPos=lastP.map(k=>Math.max(k-stepF,0));
+  for(const e of notes){e.s=Math.max(0,e.s+beginTime);e.e=Math.max(e.s,e.e+beginTime);const L=byP[e.p]||(byP[e.p]=[]),le=L[L.length-1];
+   if(le&&e.s<le.e){if(e.on)L[L.length-1]=e;else{le.off=e.off;le.e=Math.max(e.e,le.e)}continue}if(e.on)L.push(e)}
+  await new Promise(r=>setTimeout(r,0))}
+ const out=[];for(const p in byP){const L=byP[p];if(L.length)L[L.length-1].off=true;for(let i=0;i<L.length;i++){const e=L[i];if(!e.off||e.p<21)continue;const nx=L[i+1];const en=nx&&nx.s<e.e?nx.s:e.e;if(en-e.s>0.005)out.push({n:e.p,s:+e.s.toFixed(4),e:+en.toFixed(4),v:Math.max(1,e.v)})}}
+ out.sort((a,b)=>a.s-b.s||a.n-b.n);return out}
+async function tkRun(){if(!TK.want)return;if(TK.busy){TK.job++;TK.pending=true;return}if(typeof origAB==='undefined'||!origAB){tkSay('Load a recording, then Transkun finds its piano notes.');return}
+ if(TK.for===songKey&&TK.notes){redecode('piano');return}
+ const my=++TK.job,key=songKey,ab=origAB;TK.busy=true;const t0=performance.now();
+ try{await tkLoad();if(my!==TK.job||key!==songKey)return;
+  const d=Math.min(ab.duration,480),n=Math.floor(d*ab.sampleRate),mono=new Float32Array(n);for(let c=0;c<ab.numberOfChannels;c++){const ch=ab.getChannelData(c);for(let i=0;i<n;i++)mono[i]+=ch[i]/ab.numberOfChannels}
+  let x=mono;if(ab.sampleRate!==TK_FS){const oc=new OfflineAudioContext(1,Math.ceil(d*TK_FS),TK_FS),b=oc.createBuffer(1,n,ab.sampleRate);b.copyToChannel(mono,0);const s=oc.createBufferSource();s.buffer=b;s.connect(oc.destination);s.start();x=(await oc.startRendering()).getChannelData(0)}
+  const ns=await tkTranscribe(x,my);if(!ns||my!==TK.job||key!==songKey)return;
+  TK.notes=ns;TK.for=key;redecode('piano');tkSay('Piano notes by Transkun: '+ns.length+' notes, found in '+Math.round((performance.now()-t0)/1000)+' s.')}
+ catch(e){tkSay('Transkun could not run on this device ('+(e&&e.message||e)+'). The app\'s own piano notes are used.')}
+ finally{TK.busy=false;if(TK.pending){TK.pending=false;tkRun()}}}
+$('tkOn').checked=TK.want;
+$('tkOn').addEventListener('change',e=>{TK.want=e.target.checked;try{localStorage.setItem('ncTK',TK.want?'1':'0')}catch(x){}
+ if(TK.want)tkRun();else{TK.job++;TK.busy=false;tkSay('');redecode('piano')}});
+
 cv.addEventListener('pointerdown',edDown);cv.addEventListener('pointermove',edMove);cv.addEventListener('pointerup',edUp);cv.addEventListener('pointercancel',edCancel);
 $('edAdd').onclick=()=>{ED.add=!ED.add;$('edAdd').classList.toggle('on',ED.add);if(ED.add){edSel=null;edShow();$('edTxt').textContent='Tap where the new note should start, above its key.'}else edShow()};
 $('edZin').onclick=()=>edZoom(2);$('edZout').onclick=()=>edZoom(0.5);
