@@ -191,6 +191,9 @@ body:not(.devmode) .dev{display:none!important}
 <label class="chk"><input type="checkbox" id="names" checked> Show note names</label>
 <label class="chk"><input type="checkbox" id="chordsOn" checked> Show chord names beside the falling notes</label>
 <p>You hear only the notes found for the chosen instrument. Turn the original up to compare and spot anything missed.</p>
+<div class="btns"><button class="btn" id="setCopy">Copy my settings</button></div>
+<textarea id="setTxt" readonly hidden style="width:100%;box-sizing:border-box;height:9em;font-size:12px;margin-top:6px;background:transparent;color:inherit;border:1px solid #8886;border-radius:8px"></textarea>
+<p class="hint" style="margin:4px 0 0">Found settings where the notes line up well with the song? Tap Copy my settings and paste it to Claude.</p>
 </section>
 
 <section class="card dev" id="tuCard">
@@ -2132,6 +2135,14 @@ function edCancel(ev){if(ED.p&&ev.pointerId===ED.p.id){ED.p=null;ED.ghost=null}}
 function edZoom(f){ED.z=Math.max(1,Math.min(4,ED.z*f));if(ED.z<1.01)ED.z=1;if(edSel)ED.c=edSel.n;$('edZout').disabled=ED.z<=1;$('edZin').disabled=ED.z>=4}
 function edMod(f){const o=edSel;if(!o)return;const to={n:o.n,s:o.s,e:o.e};f(to);to.n=Math.max(21,Math.min(108,to.n));to.s=Math.max(0,+to.s.toFixed(3));to.e=+Math.max(to.s+0.05,to.e).toFixed(3);
  edCommit(st.preset,{t:'mod',n:o.n,s:o.s,to},to);if(to.n!==o.n)edHear(to.n)}
+// Every setting on screen plus the hidden state that shapes the notes, as text to paste back to Claude.
+function settingsDump(){const o={app:'Note catcher',when:new Date().toISOString(),song:base||'',instrument:st.preset,time:+(au.currentTime||0).toFixed(2),speed:au.playbackRate,
+ model:{piano:PMODEL,th:P8_TH,pianoModelOn:!!(p7For&&p7For===modelOut)},sens:JSON.parse(JSON.stringify(sens)),
+ sheet:{on:SH.on,bpm:SH.bpm,auto:SH.auto,beat0:SH.beat0,beats:SH.beats,meterSel:SH.meterSel,playOn:!!SH.playOn},
+ latencyMs:typeof ctx!=='undefined'&&ctx?{base:Math.round((ctx.baseLatency||0)*1000),out:Math.round((ctx.outputLatency||0)*1000)}:null,polish:!!polishOn,allParts:!!allParts,notes:(parts[st.preset]||[]).length,firstNotes:(parts[st.preset]||[]).filter(x=>x.n).slice(0,8).map(x=>[x.n,+x.s.toFixed(3)]),controls:{}};
+ for(const el of document.querySelectorAll('input[id],select[id]')){if(el.type==='file'||el.type==='url'||el.closest('#tuCard'))continue;o.controls[el.id]=el.type==='checkbox'?el.checked:el.value}
+ try{o.learned=JSON.parse(localStorage.getItem('nc_tune')||'{}')}catch(e){}return JSON.stringify(o)}
+$('setCopy').onclick=()=>{const t=settingsDump(),a=$('setTxt');a.value=t;a.hidden=false;a.select();let ok=false;try{navigator.clipboard.writeText(t).then(()=>say('Settings copied. Paste them to Claude.'),()=>say('Select the text below and copy it.'));ok=true}catch(e){}if(!ok)say('Select the text below and copy it.')};
 cv.addEventListener('pointerdown',edDown);cv.addEventListener('pointermove',edMove);cv.addEventListener('pointerup',edUp);cv.addEventListener('pointercancel',edCancel);
 $('edAdd').onclick=()=>{ED.add=!ED.add;$('edAdd').classList.toggle('on',ED.add);if(ED.add){edSel=null;edShow();$('edTxt').textContent='Tap where the new note should start, above its key.'}else edShow()};
 $('edZin').onclick=()=>edZoom(2);$('edZout').onclick=()=>edZoom(0.5);
