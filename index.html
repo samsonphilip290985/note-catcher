@@ -36,6 +36,9 @@ input[type=range]{accent-color:var(--acc);height:44px}
 .top p{margin:0;color:#e2c9cf;max-width:46ch}
 #stage{position:relative;height:clamp(320px,56vh,620px);border-radius:14px;overflow:hidden;background:#2a0915}
 #cv{display:block;width:100%;height:100%}
+#cv.editing{touch-action:none}
+.edTop{display:flex;gap:6px;margin:4px 0}.edTop .btn{flex:1;min-height:44px}.edTop .btn.on{background:#1fa96b;color:#fff}
+.edGrid{display:grid!important;grid-template-columns:repeat(4,1fr);gap:6px}.edGrid .btn{min-height:48px;margin:0;font-size:14px;padding:4px 2px;white-space:nowrap}
 #ov{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;background:rgba(30,6,14,.72)}
 #ov[hidden]{display:none}
 #ov p{margin:0 0 12px;font-weight:500}
@@ -79,10 +82,10 @@ input[type=range]{accent-color:var(--acc);height:44px}
 <span id="loopTxt"></span>
 </div>
 <div id="edDock" style="margin:6px 0 2px">
-<label class="chk"><input type="checkbox" id="edOn"> Fix notes: tap a falling note to pick it, or an empty spot above a key to add one</label>
+<label class="chk"><input type="checkbox" id="edOn"> Fix notes</label>
 <div id="edBar" hidden>
-<div class="btns"><button class="btn" id="edUp">Higher ▲</button><button class="btn" id="edDown">Lower ▼</button><button class="btn" id="edEarly">◀ Earlier</button><button class="btn" id="edLate">Later ▶</button><button class="btn" id="edShort">Shorter</button><button class="btn" id="edLong">Longer</button><button class="btn" id="edDel">Delete</button><button class="btn" id="edUndo">Undo</button><button class="btn" id="edSave">Save my fixes (helps train the app)</button></div>
-<p id="edTxt" class="hint" aria-live="polite" style="margin:4px 0"></p>
+<div class="edTop"><button class="btn" id="edAdd">+ Add note</button><button class="btn" id="edZin">Zoom in</button><button class="btn" id="edZout">Zoom out</button></div><div class="btns edGrid"><button class="btn" id="edUp">Higher ▲</button><button class="btn" id="edDown">Lower ▼</button><button class="btn" id="edEarly">◀ Earlier</button><button class="btn" id="edLate">Later ▶</button><button class="btn" id="edShort">Shorter</button><button class="btn" id="edLong">Longer</button><button class="btn" id="edDel">Delete</button><button class="btn" id="edUndo">Undo</button></div><div class="btns"><button class="btn" id="edSave">Save my fixes (helps train the app)</button></div>
+<p id="edTxt" class="hint" aria-live="polite" style="margin:4px 0"></p><p class="hint" style="margin:0 0 4px">Tap a note to pick it (near is close enough). Drag a picked note to move it: sideways changes the key, up or down changes the time. Drag anywhere else to scroll through the song, or sideways to slide along the keys when zoomed in.</p>
 <p class="hint" style="margin:0">Fixes are kept for this song on this device, and go into the sheet music and the MIDI file. "Save my fixes" makes a small file: put it in your <i>note-catcher/fixes</i> folder on Google Drive with the recording, and the next training round learns from your corrections.</p>
 </div>
 </div>
@@ -1305,8 +1308,8 @@ const MAN5={"offsets":[0,232,464,896,944,21680,21728,63200,63296,2164544,2164928
 let MW5=null,g5For=null,g5Busy=false,lastX16=null;
 // piano notes from the round-7 model (trained on four times as much real piano); the guitar keeps round 6
 // piano model: round 8 by default; ?pm=9 picks round 9 (for side-by-side tuning)
-const PMODEL=(()=>{try{return new URLSearchParams(location.search).get('pm')||'8'}catch(e){return '8'}})();
-let MODEL7_URL=PMODEL==='9'?'nc_model_weights_v9_#.json':'nc_model_weights_v8_#.json';let P8_TH=PMODEL==='9'?0.4:0.5;let MW7=null,p7For=null,p7Busy=false;
+const PMODEL=(()=>{try{return new URLSearchParams(location.search).get('pm')||'9'}catch(e){return '9'}})();
+let MODEL7_URL=PMODEL==='9'?'nc_model_weights_v9_#.json':'nc_model_weights_v8_#.json';let P8_TH=0.5;let MW7=null,p7For=null,p7Busy=false;
 // Each guitar note gets its own sound: acoustic, clean electric, crunch (lightly driven) or distorted, from what the
 // guitar model hears at that moment (smoothed over the notes around it, so a part doesn't flicker between sounds).
 let G5K=null,gSel=null;const GT_LABEL={ac:'Acoustic',clean:'Clean electric',crunch:'Crunch electric',dist:'Distorted electric'},GT_ORD=['ac','clean','crunch','dist'];
@@ -2098,21 +2101,42 @@ function edSaveFile(){const ks=Object.keys(EDITS).filter(k=>EDITS[k].length);if(
  save(safe(true).replace(/ all instruments$/,'')+' fixes.json',JSON.stringify(out))}
 function edRefresh(k,ns){if(PRE[k].tun)assignFrets(ns,PRE[k].tun);parts[k]=ns;if(k==='piano'&&typeof heldPre==='function')heldPre(ns);if(st.preset===k){notes=ns;applyPolish(true)}if(SH.on)shRender()}
 function edShow(){const o=edSel;$('edTxt').textContent=!$('edOn').checked?'':polishOn?'Turn off the polished playback to fix the found notes.':PRE[st.preset].view!=='keys'?'Fixing notes works in the keyboard view (piano, strings & synth, voice).':
- o?`Picked ${nm(o.n)} at ${o.s.toFixed(2)} s, lasting ${(o.e-o.s).toFixed(2)} s.`+((EDITS[st.preset]||[]).length?` ${(EDITS[st.preset]||[]).length} fixes so far.`:''):'Tap a note to pick it, or an empty spot above a key to add one.';
+ o?`Picked ${nm(o.n)} at ${o.s.toFixed(2)} s, lasting ${(o.e-o.s).toFixed(2)} s.`+((EDITS[st.preset]||[]).length?` ${(EDITS[st.preset]||[]).length} fixes so far.`:''):'Tap a note to pick it. Zoom in to make the notes bigger.';
  for(const id of['edUp','edDown','edEarly','edLate','edShort','edLong','edDel'])$(id).disabled=!o;$('edUndo').disabled=!EDUNDO.length}
 function edHear(n){try{ensureCtx();if(ctx.state==='suspended')ctx.resume();voice(n,0.45,90)}catch(e){}}
-function edTap(ev){if(!$('edOn').checked||!GEO||polishOn||PRE[st.preset].view!=='keys')return;const r=cv.getBoundingClientRect(),x=ev.clientX-r.left,y=ev.clientY-r.top;if(y>=GEO.kbT)return;
- if(!au.paused)au.pause();const T=GEO.t+(GEO.kbT-y)/GEO.pps;let key=null;
- for(let n=GEO.lo;n<=GEO.hi;n++)if(BLK[n%12]&&GEO.kx[n]&&x>=GEO.kx[n][0]&&x<GEO.kx[n][0]+GEO.kx[n][1])key=n;
- if(key==null)for(let n=GEO.lo;n<=GEO.hi;n++)if(!BLK[n%12]&&GEO.kx[n]&&x>=GEO.kx[n][0]&&x<GEO.kx[n][0]+GEO.kx[n][1])key=n;
- if(key==null)return;const k=st.preset,hit=(parts[k]||[]).find(o=>o.n===key&&o.s-0.04<=T&&T<=Math.max(o.e,o.s+0.12)+0.04);
- if(hit){edSel=hit;edHear(hit.n);edShow();return}
- const o={n:key,s:Math.max(0,+T.toFixed(3)),e:+(T+0.5).toFixed(3),v:80};edCommit(k,{t:'add',o},o);edHear(key)}
+// Finger-friendly editing: a tap picks the nearest note (within a finger's width), never adds one; adding is its own button.
+// A drag on the picked note moves it (sideways = key, up/down = time); a drag elsewhere scrolls through the song or slides along the keys.
+const ED={z:1,c:null,add:false,ghost:null,p:null};
+function edOk(){return $('edOn').checked&&GEO&&!polishOn&&PRE[st.preset].view==='keys'}
+function edXY(ev){const r=cv.getBoundingClientRect();return[ev.clientX-r.left,ev.clientY-r.top]}
+function edKeyAt(x){let key=null;for(let n=GEO.lo;n<=GEO.hi;n++)if(BLK[n%12]&&GEO.kx[n]&&x>=GEO.kx[n][0]&&x<GEO.kx[n][0]+GEO.kx[n][1])key=n;
+ if(key==null)for(let n=GEO.lo;n<=GEO.hi;n++)if(!BLK[n%12]&&GEO.kx[n]&&x>=GEO.kx[n][0]&&x<GEO.kx[n][0]+GEO.kx[n][1])key=n;return key}
+function edNearest(x,y,R){const G=GEO,t=G.t,look=G.kbT/G.pps;let best=null,bd=R;
+ for(const o of parts[st.preset]||[]){if(!o.n||o.d||o.s>t+look)continue;if(o.e<t-0.05)continue;const k=G.kx[o.n];if(!k)continue;
+  const yb=G.kbT-(o.s-t)*G.pps,ya=Math.min(yb-14,G.kbT-(o.e-t)*G.pps);
+  const dx=x<k[0]?k[0]-x:x>k[0]+k[1]?x-k[0]-k[1]:0,dy=y<ya?ya-y:y>yb?y-yb:0,d=Math.hypot(dx,dy*0.8);if(d<bd||(d===0&&bd===0&&o.e-o.s<best.e-best.s)){bd=d;best=o}}
+ return best}
+function edDown(ev){if(!edOk())return;const[x,y]=edXY(ev);if(y>=GEO.kbT&&!ED.add)return;ev.preventDefault();if(!au.paused)au.pause();
+ try{cv.setPointerCapture(ev.pointerId)}catch(e){}
+ const onSel=edSel&&edNearest(x,y,22)===edSel;ED.p={id:ev.pointerId,x,y,t:au.currentTime||0,c:ED.c,onSel,moved:false,kw:GEO.ww||20}}
+function edMove(ev){const P=ED.p;if(!P||ev.pointerId!==P.id)return;const[x,y]=edXY(ev),dx=x-P.x,dy=y-P.y;if(!P.moved&&Math.hypot(dx,dy)<10)return;P.moved=true;ev.preventDefault();
+ if(P.onSel&&!ED.add){const o=edSel,k=edKeyAt(Math.max(0,Math.min(W-1,x)))??o.n,sh=dy/GEO.pps;ED.ghost={n:k,s:Math.max(0,o.s-sh),e:Math.max(0,o.s-sh)+(o.e-o.s)};if(k!==P.lastK){P.lastK=k;if(k!==o.n)edHear(k)}return}
+ if(!P.axis)P.axis=Math.abs(dx)>Math.abs(dy)&&ED.z>1?'x':'y';
+ if(P.axis==='y'){au.currentTime=Math.max(0,Math.min(dur||0,P.t+dy/GEO.pps))}else{ED.c=(P.c??(GEO.lo+GEO.hi)/2)-dx/P.kw*12/7}}
+function edUp(ev){const P=ED.p;if(!P||ev.pointerId!==P.id)return;ED.p=null;const[x,y]=edXY(ev);
+ if(P.moved){if(ED.ghost){const G=ED.ghost,o=edSel;ED.ghost=null;if(o&&(G.n!==o.n||Math.abs(G.s-o.s)>0.004))edMod(to=>{to.n=G.n;to.s=G.s;to.e=G.e})}return}
+ if(y>=GEO.kbT)return;const T=GEO.t+(GEO.kbT-y)/GEO.pps;
+ if(ED.add){const key=edKeyAt(x);if(key==null)return;const o={n:key,s:Math.max(0,+T.toFixed(3)),e:+(T+0.5).toFixed(3),v:80};ED.add=false;$('edAdd').classList.remove('on');edCommit(st.preset,{t:'add',o},o);edHear(key);return}
+ const hit=edNearest(x,y,30);edSel=hit||null;if(hit)edHear(hit.n);edShow();if(!hit)$('edTxt').textContent='No note there. Tap closer to a note, or use + Add note to add one.'}
+function edCancel(ev){if(ED.p&&ev.pointerId===ED.p.id){ED.p=null;ED.ghost=null}}
+function edZoom(f){ED.z=Math.max(1,Math.min(4,ED.z*f));if(ED.z<1.01)ED.z=1;if(edSel)ED.c=edSel.n;$('edZout').disabled=ED.z<=1;$('edZin').disabled=ED.z>=4}
 function edMod(f){const o=edSel;if(!o)return;const to={n:o.n,s:o.s,e:o.e};f(to);to.n=Math.max(21,Math.min(108,to.n));to.s=Math.max(0,+to.s.toFixed(3));to.e=+Math.max(to.s+0.05,to.e).toFixed(3);
  edCommit(st.preset,{t:'mod',n:o.n,s:o.s,to},to);if(to.n!==o.n)edHear(to.n)}
-cv.addEventListener('pointerdown',edTap);
+cv.addEventListener('pointerdown',edDown);cv.addEventListener('pointermove',edMove);cv.addEventListener('pointerup',edUp);cv.addEventListener('pointercancel',edCancel);
+$('edAdd').onclick=()=>{ED.add=!ED.add;$('edAdd').classList.toggle('on',ED.add);if(ED.add){edSel=null;edShow();$('edTxt').textContent='Tap where the new note should start, above its key.'}else edShow()};
+$('edZin').onclick=()=>edZoom(2);$('edZout').onclick=()=>edZoom(0.5);
 $('p7On').addEventListener('change',e=>{if(e.target.checked)ensurePiano7();else piano7Off()});
-$('edOn').addEventListener('change',()=>{if($('edOn').checked&&SH.playOn){$('shPlay').checked=false;SH.playOn=false;shPlayOff()}$('edBar').hidden=!$('edOn').checked;if(!$('edOn').checked)edSel=null;else if(!au.paused)au.pause();edShow()});
+$('edOn').addEventListener('change',()=>{if($('edOn').checked&&SH.playOn){$('shPlay').checked=false;SH.playOn=false;shPlayOff()}$('edBar').hidden=!$('edOn').checked;cv.classList.toggle('editing',$('edOn').checked);ED.add=false;$('edAdd').classList.remove('on');$('edZout').disabled=ED.z<=1;if(!$('edOn').checked)edSel=null;else if(!au.paused)au.pause();edShow()});
 $('edUp').onclick=()=>edMod(o=>o.n++);$('edDown').onclick=()=>edMod(o=>o.n--);
 $('edEarly').onclick=()=>edMod(o=>{o.s-=0.05;o.e-=0.05});$('edLate').onclick=()=>edMod(o=>{o.s+=0.05;o.e+=0.05});
 $('edShort').onclick=()=>edMod(o=>{o.e=o.s+Math.max(0.05,(o.e-o.s)*0.75)});$('edLong').onclick=()=>edMod(o=>{o.e=o.s+(o.e-o.s)*1.33+0.05});
@@ -2143,10 +2167,11 @@ g.setTransform(dpr,0,0,dpr,0,0);
 const V=PRE[st.preset].view;if(V==='strings'){drawStrings(t);return}if(V==='drums'){drawDrums(t);return}
 let lo=48,hi=83;
 if(notes.length){lo=127;hi=0;for(const o of notes){if(o.n<lo)lo=o.n;if(o.n>hi)hi=o.n}lo=Math.floor(lo/12)*12;hi=Math.ceil((hi+1)/12)*12-1;if(hi-lo<23)hi=lo+23}
+const EZ=$('edOn').checked&&ED.z>1;if(EZ){const span=Math.max(12,Math.round((hi-lo+1)/ED.z));if(ED.c==null)ED.c=(lo+hi)/2;ED.c=Math.max(lo+span/2,Math.min(hi+1-span/2,ED.c));let a=Math.round(ED.c-span/2);if(BLK[a%12])a--;let b=a+span;if(BLK[b%12])b++;lo=a;hi=b}
 let whites=0;for(let n=lo;n<=hi;n++)if(!BLK[n%12])whites++;
 const ww=W/whites,bw=ww*0.62,kx=[];let wi=0;
 for(let n=lo;n<=hi;n++){if(BLK[n%12])kx[n]=[wi*ww-bw/2,bw];else{kx[n]=[wi*ww,ww];wi++}}
-const kbH=Math.min(H*0.26,ww*5.5,150),kbT=H-kbH,look=+$('look').value,pps=kbT/look,split=+$('split').value,showN=$('names').checked;GEO={kx,kbT,pps,lo,hi,t};
+const kbH=Math.min(H*0.26,ww*5.5,150),kbT=H-kbH,look=+$('look').value/(EZ?Math.sqrt(ED.z):1),pps=kbT/look,split=+$('split').value,showN=$('names').checked;GEO={kx,kbT,pps,lo,hi,t,ww};
 
 g.fillStyle='#2a0915';g.fillRect(0,0,W,H);
 g.fillStyle='rgba(255,255,255,.06)';for(let n=lo;n<=hi;n++)if(n%12===0)g.fillRect(kx[n][0],0,1,kbT);
@@ -2163,6 +2188,7 @@ const y1=kbT-(o.s-t)*pps,y0=kbT-(oe-t)*pps,left=LF(o);
 g.fillStyle=shadeCol(left?(BLK[o.n%12]?'#2f8fd6':'#5cb8ff'):(BLK[o.n%12]?'#e2643a':'#ff8a5c'),(RP.get(o)||0)%2?-0.28:0);
 if(o.fill)g.globalAlpha=0.5;rr(k[0]+1,y0,k[1]-2,Math.max(3,y1-y0-1),4);g.globalAlpha=1;if(o===edSel){g.strokeStyle='#fff';g.lineWidth=2.5;g.strokeRect(k[0]+0.5,y0-0.5,k[1]-1,Math.max(4,y1-y0))}
 if(showN&&k[1]>=16&&y1-y0>18&&y1>14){g.fillStyle='#2a0915';g.fillText(NAMES[o.n%12],k[0]+k[1]/2,Math.min(y1,kbT)-6)}}
+if(ED.ghost&&kx[ED.ghost.n]){const G=ED.ghost,k=kx[G.n],y1=kbT-(G.s-t)*pps,y0=kbT-(G.e-t)*pps;g.globalAlpha=0.55;g.fillStyle='#fff';rr(k[0]+1,y0,k[1]-2,Math.max(6,y1-y0),4);g.globalAlpha=1;g.font='700 13px Inter,sans-serif';g.fillStyle='#fff';g.fillText(nm(G.n),k[0]+k[1]/2,Math.max(14,y0-6))}
 g.restore();
 if($('chordsOn')&&$('chordsOn').checked){g.save();const CL=chordTrack();g.font='700 13px Inter,system-ui,sans-serif';g.textBaseline='bottom';for(let i=0;i<CL.length;i++){const c=CL[i],nx=CL[i+1]?CL[i+1].t:c.t+8;if(nx<t||c.t>t+look)continue;const yy=Math.min(kbT-4,kbT-(c.t-t)*pps-3);g.fillStyle=c.t<=t?'rgba(255,255,255,0.95)':'rgba(255,255,255,0.6)';g.textAlign='left';const tw=g.measureText(c.name).width,now=c.t<=t;g.fillStyle=now?'rgba(31,169,107,0.95)':'rgba(10,10,14,0.78)';rr(3,yy-18,tw+12,19,6);g.fillStyle=now?'#fff':'rgba(255,255,255,0.85)';g.fillText(c.name,9,yy-2)}g.restore()}
 for(let n=lo;n<=hi;n++){if(BLK[n%12])continue;const[x,w]=kx[n];g.fillStyle=act[n]?keyCol(act[n],LF(act[n])?'#5cb8ff':'#ff8a5c',RP,t):held[n]?shadeCol(LF(held[n])?'#5cb8ff':'#ff8a5c',0.62):'#f7f0e6';g.fillRect(x+0.5,kbT,w-1,kbH-2);
