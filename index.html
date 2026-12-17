@@ -215,12 +215,14 @@ label.row em{font-style:normal;color:var(--mute);font-weight:400}
 
 <section class="card" id="shCard">
 <h2>Sheet music</h2>
-<p class="hint">Standard notation for the instrument on screen, in 4/4. Rhythms are rounded to the nearest beat division, so treat it as a starting point you can tidy up.</p>
+<p class="hint">Standard notation for the instrument on screen, with the key, time signature and chords worked out from the recording. Rhythms are rounded to the nearest beat division, so treat it as a starting point you can tidy up.</p>
 <div class="btns"><button class="btn main" id="shShow">Show sheet music</button></div>
 <div id="shCtl" hidden>
 <label class="row"><span>Beats per minute</span><input id="shBpm" type="number" min="40" max="240" step="1" inputmode="numeric" style="width:5.5em"></label>
+<label class="row"><span>Time signature</span><select id="shMeter"><option value="0">Automatic</option><option value="4">4/4</option><option value="3">3/4</option><option value="2">2/4</option></select></label>
+<label class="chk"><input type="checkbox" id="shChords" checked> Chord symbols above the staff</label>
 <label class="row"><span>Shortest note</span><select id="shUnit"><option value="2">Eighth notes (easier to read)</option><option value="4">Sixteenth notes (more detail)</option></select></label>
-<div class="btns"><button class="btn" id="shXml">Download MusicXML</button><button class="btn" id="shPrint">Print</button></div>
+<div class="btns"><button class="btn" id="shXml">Download MusicXML</button><button class="btn" id="shPrint">Print or save as PDF</button></div>
 <p id="shInfo" class="hint" aria-live="polite"></p>
 </div>
 <div id="sheetBox" style="overflow:auto;border-radius:10px;margin-top:8px"></div>
@@ -1268,7 +1270,7 @@ function ncNotes(t0,L){return Object.fromEntries(Object.entries(parts).map(([k,n
 // ---------------- sheet music ----------------
 // Music symbols (clefs, accidentals, rests) are outlines from GNU FreeFont's FreeSerif, used under its font-embedding exception.
 const SHG={"upm":1000,"g":{"treble":{"d":"M434 -2Q464 103 464 170Q464 223 427 257Q390 291 337 291Q287 291 250 262Q213 232 213 190Q213 160 234 134Q254 107 284 107Q313 107 332 128Q350 150 350 178Q350 240 280 240Q298 268 338 268Q353 268 368 264Q384 259 401 248Q418 237 428 214Q439 190 439 157Q439 136 411 6Q389 12 356 12Q259 12 190 -60Q120 -132 120 -232Q120 -267 132 -303Q143 -339 158 -366Q172 -394 200 -428Q229 -463 248 -484Q268 -504 303 -539Q280 -621 280 -689Q280 -779 313 -840Q346 -900 379 -900Q389 -900 402 -887Q414 -874 426 -851Q438 -828 446 -790Q455 -753 455 -710Q455 -551 342 -447L368 -329Q384 -332 397 -332Q458 -332 500 -282Q542 -233 542 -162Q542 -44 434 -2ZM426 -746Q426 -801 394 -801Q358 -801 333 -748Q308 -695 308 -630Q308 -588 321 -557Q359 -580 392 -640Q426 -699 426 -746ZM498 -128Q498 -183 466 -216Q434 -249 383 -249L428 -23Q498 -52 498 -128ZM407 -17 361 -247Q334 -241 312 -214Q289 -187 289 -158Q289 -143 295 -128Q301 -114 310 -104Q318 -94 327 -86Q336 -78 342 -74Q348 -71 348 -71L340 -66Q307 -75 278 -106Q248 -137 248 -184Q248 -231 278 -270Q307 -310 343 -323L325 -430Q168 -299 168 -177Q168 -104 223 -55Q278 -6 348 -6Q365 -6 407 -17Z","b":[120,-291,542,900]},"bass":{"d":"M564 -704Q582 -704 594 -691Q607 -678 607 -661Q607 -644 593 -631Q579 -618 563 -618Q521 -618 521 -663Q521 -681 534 -692Q547 -704 564 -704ZM607 -469Q607 -450 594 -437Q581 -424 564 -424Q521 -424 521 -469Q521 -485 534 -498Q546 -511 564 -511Q582 -511 594 -497Q607 -483 607 -469ZM285 -757Q366 -757 421 -702Q476 -646 476 -569Q476 -531 466 -495Q455 -459 432 -426Q409 -394 386 -367Q363 -340 326 -313Q289 -286 264 -268Q239 -249 196 -226Q154 -203 136 -194Q117 -184 80 -166L75 -182Q76 -183 102 -200Q128 -217 144 -228Q160 -238 192 -263Q223 -288 244 -310Q265 -331 292 -364Q318 -396 334 -427Q350 -458 362 -498Q373 -538 373 -578Q373 -735 262 -735Q225 -735 199 -726Q173 -716 162 -702Q150 -688 145 -678Q140 -667 140 -659Q140 -644 160 -644Q168 -644 179 -648Q190 -651 194 -651Q221 -651 239 -634Q257 -617 257 -592Q257 -563 235 -544Q213 -525 183 -525Q144 -525 119 -548Q94 -571 94 -607Q94 -673 150 -715Q207 -757 285 -757Z","b":[75,166,607,757]},"sharp":{"d":"M365 -24 319 -6V193L275 209V10L138 63V262L94 279V80L50 96V0L94 -17V-262L50 -245V-341L94 -358V-589L138 -606V-376L275 -429V-659L319 -675V-446L365 -464V-366L319 -348V-104L365 -122ZM275 -88V-332L138 -279V-34Z","b":[50,-279,365,675]},"flat":{"d":"M222 -441Q275 -441 302 -408Q329 -375 329 -317Q329 -273 300 -234Q270 -195 192 -117Q115 -39 56 34V-783L99 -802V-402Q148 -441 222 -441ZM232 -308Q232 -373 183 -373Q159 -373 134 -358Q110 -344 99 -319V-87Q159 -155 196 -214Q232 -274 232 -308Z","b":[56,-34,329,802]},"natural":{"d":"M324 273 280 290V-3L56 87V-656L99 -675V-344L324 -433ZM280 -93V-328L99 -254V-19Z","b":[56,-290,324,675]},"r4":{"d":"M55 -208Q55 -242 78 -260Q100 -278 130 -278Q150 -278 178 -267L65 -415Q145 -487 145 -544Q145 -589 91 -658H136L264 -502Q181 -404 181 -356Q181 -310 259 -217L243 -194Q203 -217 176 -217Q140 -217 140 -173Q140 -129 179 -84L165 -62Q55 -144 55 -208Z","b":[55,62,264,658]},"r8":{"d":"M136 -443Q152 -443 175 -466Q198 -490 213 -511H234L138 -166H101L173 -426Q126 -402 97 -402Q68 -402 44 -422Q19 -443 19 -473Q19 -495 35 -514Q51 -532 79 -532Q106 -532 122 -514Q138 -495 138 -473Q138 -458 131 -445Q135 -443 136 -443Z","b":[19,166,234,532]},"r16":{"d":"M189 -443Q205 -443 229 -467Q253 -491 265 -511H287L138 23H101L173 -237Q126 -213 97 -213Q68 -213 44 -234Q19 -254 19 -284Q19 -306 35 -324Q51 -343 79 -343Q106 -343 122 -324Q138 -306 138 -284Q138 -269 131 -256Q135 -254 136 -254Q155 -254 189 -291L226 -425Q181 -402 149 -402Q121 -402 96 -422Q71 -442 71 -472Q71 -498 88 -514Q106 -531 130 -531Q155 -531 172 -514Q190 -497 190 -472Q190 -457 184 -445Q188 -443 189 -443Z","b":[19,-23,287,531]}}};
-const SH={on:false,bpm:0,auto:0,beat0:0,unit:2,svg:''};
+const SH={on:false,bpm:0,auto:0,beat0:0,unit:2,svg:'',beats:4,meterSel:0,meterAuto:4};
 const STEP_SHARP=[['C',0],['C',1],['D',0],['D',1],['E',0],['F',0],['F',1],['G',0],['G',1],['A',0],['A',1],['B',0]];
 const STEP_FLAT=[['C',0],['D',-1],['D',0],['E',-1],['E',0],['F',0],['G',-1],['G',0],['A',-1],['A',0],['B',-1],['B',0]];
 const STEPS='CDEFGAB',KEY_NAMES=['C','G','D','A','E','B','F♯','C♯','G♭','D♭','A♭','E♭','B♭','F'];
@@ -1283,11 +1285,25 @@ for(const m of[1,2,4]){const L=lag*m,Li=Math.floor(L),fr=L-Li;let c=0;for(let i=
 a*=Math.exp(-0.5*(Math.log2(b/110)/0.55)**2);if(a>best){best=a;bpm=b}}
 const P=60*R/bpm;let bp=0,bs=-1;for(let ph=0;ph<P;ph++){let c=0;for(let x=ph;x<T;x+=P)c+=env[Math.round(x)]||0;if(c>bs){bs=c;bp=ph}}
 return{bpm:Math.round(bpm),beat0:bp/R}}
-function shBar(bpm,beat0){const P=60/bpm,sc=[0,0,0,0],add=(t,w)=>{const b=Math.round((t-beat0)/P);if(Math.abs(t-beat0-b*P)<P*0.2)sc[((b%4)+4)%4]+=w};
-for(const o of parts.drums||[]){if(o.d==='kick'){add(o.s,2)}else if(o.d==='snare'){add(o.s-P,1.5);add(o.s+P,1.5)}else if(o.d==='crash')add(o.s,1)}
-for(const o of parts.bass||[])add(o.s,1);
-let best=0;for(let k=1;k<4;k++)if(sc[k]+sc[(k+2)%4]>sc[best]+sc[(best+2)%4]+0.5)best=k;
-const b=Math.min(best,(best+2)%4);return beat0+b*P}
+// how strongly each beat is stressed: low notes and the kick drum starting on it, and above all the harmony changing there
+function shAcc(bpm,beat0){const P=60/bpm,acc=[],ch=[],nb=Math.ceil((dur||0)/P)+1;
+for(let i=0;i<nb;i++){acc.push(0);ch.push(new Float64Array(12))}
+const at=t=>{const b=Math.round((t-beat0)/P);return b>=0&&b<nb&&Math.abs(t-beat0-b*P)<=P*0.2?b:-1},low=new Array(nb).fill(0),cnt=new Array(nb).fill(0);
+for(const k of Object.keys(parts))for(const o of parts[k]||[]){
+ if(o.d){const b=at(o.s);if(b>=0)acc[b]+=o.d==='kick'?1.5:o.d==='crash'?1:0;continue}
+ const b=at(o.s);if(b>=0){if(o.n<55)low[b]=1;cnt[b]++}
+ const a=Math.max(0,Math.floor((o.s-beat0)/P)),e=Math.min(nb-1,Math.floor((o.e-beat0-0.02)/P));for(let i=a;i<=e;i++)ch[i][o.n%12]+=1}
+for(let i=0;i<nb;i++){acc[i]+=1.2*low[i]+0.3*Math.log1p(cnt[i]);
+ if(i>0){let d=0,x=0,y=0;for(let p=0;p<12;p++){d+=ch[i][p]*ch[i-1][p];x+=ch[i][p]**2;y+=ch[i-1][p]**2}if(x>0)acc[i]+=2*(1-(y>0?d/Math.sqrt(x*y):0))}}
+return acc}
+// where bar 1 starts for m beats in a bar: the beat whose stress repeats every m beats most strongly
+function shBar(bpm,beat0,m){m=m||SH.beats||4;const P=60/bpm,acc=shAcc(bpm,beat0),sc=new Array(m).fill(0);
+acc.forEach((v,i)=>sc[i%m]+=v);let best=0;for(let k=1;k<m;k++){const v=sc[k]+(m===4?0.3*sc[(k+2)%4]:0),w=sc[best]+(m===4?0.3*sc[(best+2)%4]:0);if(v>w)best=k}
+return beat0+best*P}
+// beats in a bar: 3/4 only when bars of three are clearly stronger than bars of two or four
+function shMeter(bpm,beat0){const acc=shAcc(bpm,beat0),nb=acc.length;if(nb<24)return 4;const all=acc.reduce((a,b)=>a+b,0)/nb+1e-9;
+const score=m=>{let best=0;for(let ph=0;ph<m;ph++){let a=0,c=0;for(let i=ph;i<nb;i+=m){a+=acc[i];c++}best=Math.max(best,a/c/all)}return best};
+const s2=score(2),s3=score(3),s4=score(4);return s3>Math.max(s4,s2)*1.1?3:4}
 function shPhase(bpm){const R=100,P=60*R/bpm,ons=[];for(const k of Object.keys(parts))for(const o of parts[k]||[])ons.push(o.s);
 let bp=0,bs=-1;for(let ph=0;ph<P;ph+=1){let c=0;for(const s of ons){const d=((s*R-ph)%P+P)%P;c+=Math.exp(-0.5*(Math.min(d,P-d)/3)**2)}if(c>bs){bs=c;bp=ph}}return bp/R}
 
@@ -1296,11 +1312,32 @@ function shKey(){const h=new Float64Array(12);for(const k of Object.keys(parts))
 const MA=[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88],MI=[6.33,2.68,3.52,5.38,2.6,3.53,2.54,4.75,3.98,2.69,3.34,3.17];
 const corr=(p,r)=>{let a=0,b=0,c=0,mh=h.reduce((x,y)=>x+y)/12,mp=p.reduce((x,y)=>x+y)/12;for(let i=0;i<12;i++){const x=h[(i+r)%12]-mh,y=p[i]-mp;a+=x*y;b+=x*x;c+=y*y}return a/Math.sqrt(b*c+1e-9)};
 let best=-9,tonic=0,minor=false;for(let r=0;r<12;r++)for(const[m,p]of[[false,MA],[true,MI]]){const c=corr(p,r);if(c>best){best=c;tonic=r;minor=m}}
+{const rel=minor?(tonic+3)%12:(tonic+9)%12,rc=corr(minor?MA:MI,rel);
+ if(best-rc<0.15){const all=[];for(const k of Object.keys(parts))if(k!=='drums')for(const o of parts[k]||[])if(o.n)all.push(o);all.sort((a,b)=>a.s-b.s);
+  const bw=new Float64Array(12);for(const o of all)if(o.n<55)bw[o.n%12]+=Math.min(2,o.e-o.s);
+  const lowAt=t0=>{let m=null;for(const o of all)if(Math.abs(o.s-t0)<0.15&&(!m||o.n<m.n))m=o;return m};
+  if(all.length){const f=lowAt(all[0].s),l=lowAt(all[all.length-1].s);if(f)bw[f.n%12]+=3;if(l)bw[l.n%12]+=3}
+  if(bw[rel]>bw[tonic]*1.15){tonic=rel;minor=!minor}}}
 const maj=minor?(tonic+3)%12:tonic,FIFTHS=[0,-5,2,-3,4,-1,6,1,-4,3,-2,5];let f=FIFTHS[maj];if(f===6&&!minor)f=-6;
 const names=['C','C♯','D','E♭','E','F','F♯','G','A♭','A','B♭','B'];return{fifths:f,name:(f<0&&names[tonic].includes('♯')?STEP_FLAT[tonic][0]+'♭':names[tonic])+(minor?' minor':' major')}}
 
 function shSpell(n,fifths){const[s,a]=(fifths<0?STEP_FLAT:STEP_SHARP)[n%12];return{step:s,alter:a,oct:Math.floor(n/12)-1+(s==='C'&&a<0?0:0),di:(Math.floor(n/12)-1)*7+STEPS.indexOf(s)}}
 function shKeyAlter(step,fifths){const sh='FCGDAEB',fl='BEADGCF';if(fifths>0)return sh.slice(0,fifths).includes(step)?1:0;if(fifths<0)return fl.slice(0,-fifths).includes(step)?-1:0;return 0}
+
+// chord symbols: which chord the notes of every pitched part spell, half a bar at a time (a whole bar in 3/4 and 2/4)
+const CH_T=[['',[0,4,7],'major'],['m',[0,3,7],'minor'],['7',[0,4,7,10],'dominant'],['maj7',[0,4,7,11],'major-seventh'],['m7',[0,3,7,10],'minor-seventh'],['dim',[0,3,6],'diminished'],['sus4',[0,5,7],'suspended-fourth'],['sus2',[0,2,7],'suspended-second']];
+function shChords(D,b0,step){const win=D.beats===4?2*D.u:D.bar,ns=[];for(const k of Object.keys(parts)){if(k==='drums'||k==='voice')continue;for(const o of parts[k]||[])if(o.n)ns.push(o)}
+const out=[],nW=Math.ceil(D.nBars*D.bar/win);let last='';
+for(let w=0;w<nW;w++){const a=b0+w*win*step,b=a+win*step,h=new Float64Array(12);let lo=128,loW=0;
+for(const o of ns){const ov=Math.min(b,o.e)-Math.max(a,o.s);if(ov<=0)continue;const wt=ov*(o.s>=a?1.3:1)*((o.v||80)/100);h[o.n%12]+=wt;if(o.n<lo-2||(o.n<=lo+2&&wt>loW)){lo=Math.min(lo,o.n);loW=wt}}
+const tot=h.reduce((x,y)=>x+y,0);let name='';
+if(tot>0.15*win*step){let best=-1e9,pick=null;
+for(let r=0;r<12;r++)for(const[sfx,iv,kind]of CH_T){let inn=0;for(const i of iv)inn+=h[(r+i)%12];const sc=inn/tot-0.08*(iv.length-3)-(kind==='diminished'?0.12:0)+(lo<128&&lo%12===r?0.12:0)+(h[r]>0?0.05:0)-(iv.length>3&&h[(r+iv[3])%12]<0.12*tot?0.2:0);
+if(sc>best){best=sc;pick={r,sfx,kind}}}
+if(pick&&best>0.55){const sp=shSpell(pick.r+60,D.key.fifths);name=sp.step+(sp.alter>0?'♯':sp.alter<0?'♭':'')+pick.sfx;
+if(name!==last){const q=w*win;out.push({bar:Math.floor(q/D.bar),at:q%D.bar,name,step:sp.step,alter:sp.alter,kind:pick.kind})}}}
+last=name||last}
+return out}
 
 // staves for the part on screen
 function shStaves(k){
@@ -1319,7 +1356,7 @@ for(const v of V)if(v[0]<=len&&pos%al(v[0])===0&&!(v[2]&&pos%u!==0&&v[0]>=u)){pi
 out.push({len:pick[0],type:pick[1],dot:pick[2]});pos+=pick[0];len-=pick[0]}return out}
 
 // build measures: for each staff, a list of events per measure {start, len, type, dot, rest, pitches, tieNext}
-function shBuild(){const k=st.preset,u=SH.unit,step=60/SH.bpm/u,bar=4*u,key=shKey(),src=(notes||[]).slice().sort((a,b)=>a.s-b.s);
+function shBuild(){const k=st.preset,u=SH.unit,step=60/SH.bpm/u,bar=SH.beats*u,key=shKey(),src=(notes||[]).slice().sort((a,b)=>a.s-b.s);
 if(!src.length)return null;let b0=SH.beat0;const q=t=>Math.round((t-b0)/step);
 let qmin=Math.min(...src.map(o=>q(o.s)));if(qmin<0){const sh=Math.ceil(-qmin/bar)*bar;b0-=sh*step}
 const staves=shStaves(k).map(S=>{const ev=[];for(const o of src){if(!S.pick(o))continue;const a=q(o.s),e=Math.max(a+1,q(o.d?o.s+step:o.e));
@@ -1333,7 +1370,8 @@ const pcs=shPieces(inb,take,u);let at=inb;pcs.forEach((pc,i)=>{S.bars[m].push({s
 for(const e of S.ev){if(e.q>pos)put(pos,e.q-pos,true,null);
 const pitches=e.items.map(o=>o.d?{drum:o.d}:{n:o.n});put(e.q,e.e-e.q,false,pitches);pos=e.e}
 if(pos<nBars*bar)put(pos,nBars*bar-pos,true,null)}
-return{staves,nBars,bar,u,key,bpm:SH.bpm,title:base||'Note catcher',part:PRE[k].label}}
+const D={staves,nBars,bar,u,key,bpm:SH.bpm,beats:SH.beats,title:base||'Note catcher',part:PRE[k].label};
+D.chords=$('shChords')&&$('shChords').checked&&k!=='drums'?shChords(D,b0,step):[];return D}
 
 // ---------------- drawing ----------------
 function shGlyph(name,x,y,h,anchor){const g=SHG.g[name],b=g.b,s=h/(b[3]-b[1]),
@@ -1351,11 +1389,12 @@ else if(c.startsWith('bass'))out.push(shGlyph('bass',left+4,sy-0.05*S,3.4*S,'top
 else out.push(`<rect x="${left+8}" y="${sy+S}" width="3" height="${2*S}"/><rect x="${left+14}" y="${sy+S}" width="3" height="${2*S}"/>`);
 if(c!=='perc'&&fifths){const bassy=c.startsWith('bass'),P=fifths>0?(bassy?[6,3,7,4,2,5,1]:[8,5,9,6,4,7,3]):(bassy?[2,5,1,4,0,3,-1]:[4,7,3,6,2,5,1]);
 for(let i=0;i<Math.abs(fifths);i++){const yy=bot-P[i]*H;out.push(fifths>0?shGlyph('sharp',left+36+i*7,yy,2.8*S,'mid'):shGlyph('flat',left+36+i*7,yy+H*1.1,2.4*S,'bottom'))}}
-if(m0===0)out.push(`<text x="${left+head-12}" y="${sy+2*S-1}" class="ts">4</text><text x="${left+head-12}" y="${sy+4*S-1}" class="ts">4</text>`);
+if(m0===0)out.push(`<text x="${left+head-12}" y="${sy+2*S-1}" class="ts">${D.beats||4}</text><text x="${left+head-12}" y="${sy+4*S-1}" class="ts">4</text>`);
 for(let b=0;b<=Math.min(perSys,D.nBars-m0);b++){const bx=left+head+b*barW;out.push(`<line x1="${bx}" y1="${sy}" x2="${bx}" y2="${bot}" class="bl${m0+b===D.nBars?' end':''}"/>`)}});
 if(nSt>1){out.push(`<line x1="${left}" y1="${top}" x2="${left}" y2="${top+sysH}" class="bl"/><path d="M${left-3} ${top} q-7 ${sysH/4} 0 ${sysH/2} q-7 ${sysH/4} 0 ${sysH/2}" class="brace"/>`);
 for(let b=0;b<=Math.min(perSys,D.nBars-m0);b++){const bx=left+head+b*barW;out.push(`<line x1="${bx}" y1="${top}" x2="${bx}" y2="${top+sysH}" class="bl"/>`)}}
 out.push(`<text x="${left}" y="${top-14}" class="t3">${m0+1}</text>`);
+for(const c of D.chords||[]){if(c.bar<m0||c.bar>=m0+perSys)continue;const cx=left+head+(c.bar-m0)*barW+12+c.at*((barW-20)/D.bar);out.push(`<text x="${cx.toFixed(1)}" y="${top-14}" class="t2" style="font-weight:600">${esc(c.name)}</text>`)}
 // notes and rests
 D.staves.forEach((St,si)=>{const sy=top+si*(4*S+staffGap),bot=sy+4*S,base=SH_BASE[St.clef];
 for(let b=m0;b<Math.min(D.nBars,m0+perSys);b++){const bx=left+head+(b-m0)*barW+12,unitW=(barW-20)/D.bar,acc={};const evs=St.bars[b];
@@ -1405,7 +1444,8 @@ X.push(`<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE score-partwise PUBLIC 
 X.push(`<part-list><score-part id="P1"><part-name>${esc(D.part)}</part-name></score-part></part-list><part id="P1">`);
 const clefXml=(c,n)=>c==='perc'?`<clef number="${n}"><sign>percussion</sign></clef>`:c.startsWith('treble')?`<clef number="${n}"><sign>G</sign><line>2</line>${c==='treble8'?'<clef-octave-change>-1</clef-octave-change>':''}</clef>`:`<clef number="${n}"><sign>F</sign><line>4</line>${c==='bass8'?'<clef-octave-change>-1</clef-octave-change>':''}</clef>`;
 for(let b=0;b<D.nBars;b++){X.push(`<measure number="${b+1}">`);
-if(b===0)X.push(`<attributes><divisions>${u}</divisions><key><fifths>${D.staves[0].clef==='perc'?0:fifths}</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time>${D.staves.length>1?`<staves>${D.staves.length}</staves>`:''}${D.staves.map((s,i)=>clefXml(s.clef,i+1)).join('')}</attributes><direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${D.bpm}</per-minute></metronome></direction-type><sound tempo="${D.bpm}"/></direction>`);
+if(b===0)X.push(`<attributes><divisions>${u}</divisions><key><fifths>${D.staves[0].clef==='perc'?0:fifths}</fifths></key><time><beats>${D.beats||4}</beats><beat-type>4</beat-type></time>${D.staves.length>1?`<staves>${D.staves.length}</staves>`:''}${D.staves.map((s,i)=>clefXml(s.clef,i+1)).join('')}</attributes><direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${D.bpm}</per-minute></metronome></direction-type><sound tempo="${D.bpm}"/></direction>`);
+for(const c of (D.chords||[]).filter(c=>c.bar===b))X.push(`<harmony><root><root-step>${c.step}</root-step>${c.alter?`<root-alter>${c.alter}</root-alter>`:''}</root><kind>${c.kind}</kind>${c.at?`<offset>${c.at}</offset>`:''}</harmony>`);
 D.staves.forEach((St,si)=>{if(si)X.push(`<backup><duration>${D.bar}</duration></backup>`);
 for(const e of St.bars[b]){const common=`<duration>${e.len}</duration><voice>${si+1}</voice><type>${tp[e.type]}</type>${e.dot?'<dot/>':''}${D.staves.length>1?`<staff>${si+1}</staff>`:''}`;
 if(e.rest){X.push(`<note><rest/>${common}</note>`);continue}
@@ -1418,10 +1458,11 @@ X.push(`</part></score-partwise>`);return X.join('\n')}
 function shMarkTies(D){for(const St of D.staves){let prev=null;for(const bar of St.bars)for(const e of bar){if(!e.rest&&prev&&prev.tieNext)e._tieIn=true;prev=e.rest?null:e}}}
 
 function shRender(){const box=$('sheetBox');if(!SH.on||!box)return;if(!notes||!notes.length){box.innerHTML='<p class="hint">No notes yet for this instrument.</p>';return}
-if(!SH.bpm){const t=shTempo();SH.bpm=SH.auto=t.bpm;SH.beat0=shBar(t.bpm,t.beat0);$('shBpm').value=SH.bpm}
+if(!SH.bpm){const t=shTempo();SH.bpm=SH.auto=t.bpm;SH.meterAuto=shMeter(t.bpm,t.beat0);SH.beats=SH.meterSel||SH.meterAuto;SH.beat0=shBar(t.bpm,t.beat0);$('shBpm').value=SH.bpm;
+const mo=$('shMeter').options[0];if(mo)mo.textContent='Automatic ('+SH.meterAuto+'/4)'}
 const D=shBuild();if(!D){box.innerHTML='';return}shMarkTies(D);SH.data=D;
 const W=Math.max(320,Math.min(1100,box.clientWidth||600));box.innerHTML=shSVG(D,W);
-$('shInfo').textContent=`${D.part}: ${D.nBars} bars in ${D.key.name}, ${D.bpm} beats per minute`+(D.bpm===SH.auto?' (detected)':'')+'.'}
+$('shInfo').textContent=`${D.part}: ${D.nBars} bars of ${D.beats}/4 in ${D.key.name}, ${D.bpm} beats per minute`+(D.bpm===SH.auto?' (detected)':'')+(D.chords.length?`, ${D.chords.length} chord changes`:'')+'.'}
 function shSaveXml(){if(!SH.data)return;const n=safe();save(n+'.musicxml',shMusicXML(SH.data))}
 function shPrint(){if(!SH.data)return;const w=window.open('','_blank');if(!w){say('Printing was blocked here. Download the MusicXML instead, or print from your phone.');return}
 w.document.write(`<!doctype html><title>${esc(SH.data.title)} – ${esc(SH.data.part)}</title><style>body{margin:0}svg{width:100%;height:auto}@page{margin:12mm}</style>${shSVG(SH.data,760)}`);w.document.close();w.focus();setTimeout(()=>w.print(),300)}
@@ -1429,6 +1470,8 @@ w.document.write(`<!doctype html><title>${esc(SH.data.title)} – ${esc(SH.data.
 $('shShow').addEventListener('click',()=>{SH.on=!SH.on;$('shShow').textContent=SH.on?'Hide sheet music':'Show sheet music';$('shCtl').hidden=!SH.on;if(SH.on)shRender();else $('sheetBox').innerHTML=''});
 $('shBpm').addEventListener('change',e=>{const v=Math.max(40,Math.min(240,+e.target.value||SH.bpm));SH.bpm=v;SH.beat0=shBar(v,shPhase(v));shRender()});
 $('shUnit').addEventListener('change',e=>{SH.unit=+e.target.value;shRender()});
+$('shMeter').addEventListener('change',e=>{SH.meterSel=+e.target.value;SH.beats=SH.meterSel||SH.meterAuto;SH.beat0=shBar(SH.bpm,shPhase(SH.bpm));shRender()});
+$('shChords').addEventListener('change',shRender);
 $('shXml').addEventListener('click',shSaveXml);$('shPrint').addEventListener('click',shPrint);
 addEventListener('resize',()=>{if(SH.on){clearTimeout(SH.tm);SH.tm=setTimeout(shRender,250)}});
 /* ---------- separated tracks: every instrument and every singer, lifted out of the original recording ----------
@@ -1542,7 +1585,7 @@ const z=await blobZip(fs);done();let data=z;try{if(dl)data=new Uint8Array(await 
 $('glines').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;gSel=b.dataset.g||null;applyPolish();stats();lastT=au.currentTime||0});
 $('vsnd').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='vDl'){vDownload();return}
 const on=b.dataset.m==='1';ensureCtx();if(on&&!await vSeparate()){vBar();return}VS.on=on;vRoute(true);vBar()});
-window.__vs={lv(n,a,b){const bw=SR/N,b0=Math.round(440*2**((n-69)/12)/bw),r=[];for(let f=Math.round(a*FPS);f<Math.round(b*FPS);f+=4)r.push(+(spec[f*MAXB+b0]*1000).toFixed(1));return r},get VS(){return VS},gdrive(){const ns=parts.guitar||[];return ns.map(o=>({s:o.s,d:gDrive(o,ns)}))},g5k(a,b){if(!G5K)return null;const K=G5K,m=new Array(K.nk).fill(0);let c=0;for(let f=Math.floor(a*MFPS);f<Math.min(K.T,b*MFPS);f++){for(let q=0;q<K.nk;q++)m[q]+=K.kinds[f*K.nk+q];c++}return m.map(x=>+(x/Math.max(1,c)).toFixed(3))},vprints(){const ns=parts.voice||[];return ns.map(o=>({n:o.n,s:o.s,e:o.e,line:o.line,vp:voicePrint(o,ns)}))},polish(k){delete polCache[k];return polishedFor(k)},async fillReady(){await fillLoad();return !!FILL.W},fillDone:()=>FILL.res,joined:()=>JOINED,strs:()=>{const r=strSplit();return{ns:r.ns,np:r.np,split:r.split}},strList:()=>(parts.piano||[]).filter(o=>o.n).map(o=>[o.n,+o.s.toFixed(2),+((o.strE||o.e)-o.s).toFixed(2),o.str?1:0,+(o.strA||0).toFixed(2),+(o.strV||0).toFixed(2)]),recTone:()=>{const R=recTone();return{A:R.A,D:R.D,mix:R.mix,h:R.h}},keepOn:()=>KEEPON,strikes:k=>(parts[k]||[]).map(o=>[o.n,+o.s.toFixed(2),+fluxAt(o.s).toFixed(2),o.v0!=null?o.v0:o.v]),vels:k=>(parts[k]||[]).map(o=>[o.n,o.v,o.v0]),attackDbg:k=>{const P=parts[k]||[];return P.map(o=>{const f0=440*2**((o.n-69)/12),bw=SR/N,L=t=>{const f=Math.max(0,Math.min(frames-1,Math.round(t*FPS)));return lvlAt(b=>spec[f*MAXB+b],bw,f0)};return[o.n,+o.s.toFixed(2),o.v,o.v0,+(L(o.s+0.08)/(L(o.s-0.1)+1e-9)).toFixed(2)]})},dynDbg:k=>{const key=kindFor(k),P=parts[k]||[];return{key,loaded:!!SP.buf[key],rows:P.slice(0,14).map(o=>[o.n,+o.s.toFixed(2),o.v,o.v0,+((origLvl(o)||0)*1e3).toFixed(3),+((sampLvl(key,o.n)||0)*1e3).toFixed(3)])}},setPart(k,ns){parts[k]=ns},info2:k=>polInfo[k],tempo:()=>shTempo(),vNames,vSeparate,sepEnsure,sepAllKeys,info:()=>({n:(parts.voice||[]).length,lines:vCount,names:vNames(),bar:!$('vsnd').hidden,cur:VS.cur,muted:au.muted,txt:$('vsTxt').textContent}),setVoice(ns,c){parts.voice=ns;vCount=c;if(st.preset==='voice'){notes=ns;applyPolish()}}};
+window.__vs={sh:()=>({on:SH.on,beats:SH.beats,auto:SH.meterAuto,chords:SH.data?SH.data.chords.map(c=>c.bar+':'+c.at+' '+c.name):[]}),shXml:()=>SH.data?shMusicXML(SH.data):'',shRe:()=>{SH.bpm=0;shRender()},lv(n,a,b){const bw=SR/N,b0=Math.round(440*2**((n-69)/12)/bw),r=[];for(let f=Math.round(a*FPS);f<Math.round(b*FPS);f+=4)r.push(+(spec[f*MAXB+b0]*1000).toFixed(1));return r},get VS(){return VS},gdrive(){const ns=parts.guitar||[];return ns.map(o=>({s:o.s,d:gDrive(o,ns)}))},g5k(a,b){if(!G5K)return null;const K=G5K,m=new Array(K.nk).fill(0);let c=0;for(let f=Math.floor(a*MFPS);f<Math.min(K.T,b*MFPS);f++){for(let q=0;q<K.nk;q++)m[q]+=K.kinds[f*K.nk+q];c++}return m.map(x=>+(x/Math.max(1,c)).toFixed(3))},vprints(){const ns=parts.voice||[];return ns.map(o=>({n:o.n,s:o.s,e:o.e,line:o.line,vp:voicePrint(o,ns)}))},polish(k){delete polCache[k];return polishedFor(k)},async fillReady(){await fillLoad();return !!FILL.W},fillDone:()=>FILL.res,joined:()=>JOINED,strs:()=>{const r=strSplit();return{ns:r.ns,np:r.np,split:r.split}},strList:()=>(parts.piano||[]).filter(o=>o.n).map(o=>[o.n,+o.s.toFixed(2),+((o.strE||o.e)-o.s).toFixed(2),o.str?1:0,+(o.strA||0).toFixed(2),+(o.strV||0).toFixed(2)]),recTone:()=>{const R=recTone();return{A:R.A,D:R.D,mix:R.mix,h:R.h}},keepOn:()=>KEEPON,strikes:k=>(parts[k]||[]).map(o=>[o.n,+o.s.toFixed(2),+fluxAt(o.s).toFixed(2),o.v0!=null?o.v0:o.v]),vels:k=>(parts[k]||[]).map(o=>[o.n,o.v,o.v0]),attackDbg:k=>{const P=parts[k]||[];return P.map(o=>{const f0=440*2**((o.n-69)/12),bw=SR/N,L=t=>{const f=Math.max(0,Math.min(frames-1,Math.round(t*FPS)));return lvlAt(b=>spec[f*MAXB+b],bw,f0)};return[o.n,+o.s.toFixed(2),o.v,o.v0,+(L(o.s+0.08)/(L(o.s-0.1)+1e-9)).toFixed(2)]})},dynDbg:k=>{const key=kindFor(k),P=parts[k]||[];return{key,loaded:!!SP.buf[key],rows:P.slice(0,14).map(o=>[o.n,+o.s.toFixed(2),o.v,o.v0,+((origLvl(o)||0)*1e3).toFixed(3),+((sampLvl(key,o.n)||0)*1e3).toFixed(3)])}},setPart(k,ns){parts[k]=ns},info2:k=>polInfo[k],tempo:()=>shTempo(),vNames,vSeparate,sepEnsure,sepAllKeys,info:()=>({n:(parts.voice||[]).length,lines:vCount,names:vNames(),bar:!$('vsnd').hidden,cur:VS.cur,muted:au.muted,txt:$('vsTxt').textContent}),setVoice(ns,c){parts.voice=ns;vCount=c;if(st.preset==='voice'){notes=ns;applyPolish()}}};
 function voiceDup(t0,L){const v=(parts.voice||[]).filter(o=>o.s>=t0&&o.s<t0+L);if(!v.length)return 1;const o=[];for(const k of mParts)if(k!=='drums')for(const n of parts[k]||[])if(n.s>=t0-0.1&&n.s<t0+L+0.1)o.push(n);
 let d=0;for(const n of v)if(o.some(m=>Math.abs(m.s-n.s)<0.06&&(m.n-n.n)%12===0))d++;return d/v.length}
 window.nc={_parts:()=>parts,render:ncRenderParts,state:ncState,set:ncSet,notes:ncNotes,ready:()=>$('ov').hidden&&!!modelOut};
