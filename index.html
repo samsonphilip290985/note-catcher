@@ -155,7 +155,7 @@ body:not(.devmode) .dev{display:none!important}
 <label class="row"><span>Sensitivity in slow parts <em id="sensSV"></em></span><input id="sensS" type="range" min="-0.4" max="0.4" step="0.05" value="-0.15"></label>
 <label class="row"><span>Sensitivity in busy parts <em id="sensFV"></em></span><input id="sensF" type="range" min="-0.4" max="0.4" step="0.05" value="0.2"></label>
 <p>The app blends between the two as the music gets busier or calmer. Stray notes in calm passages? Lower the first. Missing notes in fast runs? Raise the second.</p>
-<label class="chk"><input type="checkbox" id="p7On" checked> Piano notes from the round 7 piano model</label>
+<label class="chk"><input type="checkbox" id="p7On" checked> Piano notes from the round 8 piano model (many pianos)</label>
 <label class="chk"><input type="checkbox" id="mSnap"> Snap notes to the beat</label>
 <p id="mFix"></p>
 </div>
@@ -697,7 +697,7 @@ const W=Math.round(1.5*MFPS),rate=new Float32Array(T);let acc=0;for(let f=0;f<T+
 const act=[...rate].filter(x=>x>0).sort((a,b)=>a-b),lo=act[Math.floor(act.length*0.25)]||0,hi=act[Math.floor(act.length*0.85)]||1,b=new Float32Array(T);
 for(let f=0;f<T;f++)b[f]=hi>lo?Math.max(0,Math.min(1,(rate[f]-lo)/(hi-lo))):0.5;busyCache[k]={M,b};return b}
 function thAt(base,k){const S=sens[k],b=busyness(k),ad=FILT.add||0;return f=>clampTh(base-(S.s+(S.f-S.s)*b[f])-ad)}
-function decodeFam(k){const M=modelOut,T=M.T,fi=MFAM.indexOf(k),thf=thAt((k==='guitar'&&g5For===M)||(k==='piano'&&p7For===M)?0.4:MTH[k],k),out=[];
+function decodeFam(k){const M=modelOut,T=M.T,fi=MFAM.indexOf(k),thf=thAt(k==='piano'&&p7For===M?P8_TH:(k==='guitar'&&g5For===M)?0.4:MTH[k],k),out=[];
 for(let p=0;p<88;p++){const c=fi*88+p;let prev=null,pf=-9;
 for(let f=0;f<T;f++){const v=M.onset[f*352+c];if(v<=thf(f))continue;const a=f?M.onset[(f-1)*352+c]:v,b=f<T-1?M.onset[(f+1)*352+c]:v;if(v<a||v<b||f-pf<2)continue;
 const ft=(TUNE[k]||TUNE_DEF(k)).ft;let e=f+1;while(e<T&&M.frame[e*352+c]>ft)e++;
@@ -1219,7 +1219,7 @@ $('snd').addEventListener('change',()=>setTimeout(strTxt,0));
 const MAN5={"offsets":[0,232,464,896,944,21680,21728,63200,63296,2164544,2164928,2607296,2607680,3050048,3050432,3492800,3493184,3935552,3935936,4378304,4378688,4821056,4821440,4959680,4960040,5219112,5219464,5228680],"dilations":[1,2,4,8,1,2],"total":5228704,"kinds":21,"kinds_pad":24},MODEL5_URL='nc_model_weights_v6_#.json',MODEL5_PARTS=4,MODEL5_BYTES=13943376;
 let MW5=null,g5For=null,g5Busy=false,lastX16=null;
 // piano notes from the round-7 model (trained on four times as much real piano); the guitar keeps round 6
-const MODEL7_URL='nc_model_weights_v7_#.json';let MW7=null,p7For=null,p7Busy=false;
+let MODEL7_URL='nc_model_weights_v8_#.json';let P8_TH=0.4;let MW7=null,p7For=null,p7Busy=false;
 // Each guitar note gets its own sound: acoustic, clean electric, crunch (lightly driven) or distorted, from what the
 // guitar model hears at that moment (smoothed over the notes around it, so a part doesn't flicker between sounds).
 let G5K=null,gSel=null;const GT_LABEL={ac:'Acoustic',clean:'Clean electric',crunch:'Crunch electric',dist:'Distorted electric'},GT_ORD=['ac','clean','crunch','dist'];
@@ -1668,7 +1668,7 @@ const z=await blobZip(fs);done();let data=z;try{if(dl)data=new Uint8Array(await 
 $('glines').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;gSel=b.dataset.g||null;applyPolish();stats();lastT=au.currentTime||0});
 $('vsnd').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='vDl'){vDownload();return}
 const on=b.dataset.m==='1';ensureCtx();if(on&&!await vSeparate()){vBar();return}VS.on=on;vRoute(true);vBar()});
-window.__vs={snapInfo:()=>attackSnap.last,setBias:b=>{SNAP_BIAS=b},truthErr:(T,part)=>{const ns=(part?parts[part]:notes).filter(o=>!o.d),errs=[];let miss=0;
+window.__vs={pModel:async u=>{MODEL7_URL=u;MW7=null;piano7Off();await new Promise(r=>setTimeout(r,500));await ensurePiano7();return MODEL7_URL},p8th:v=>{P8_TH=v;redecode('piano')},snapInfo:()=>attackSnap.last,setBias:b=>{SNAP_BIAS=b},truthErr:(T,part)=>{const ns=(part?parts[part]:notes).filter(o=>!o.d),errs=[];let miss=0;
  for(const [n,t] of T){let b=null;for(const o of ns)if(o.n===n&&Math.abs(o.s-t)<0.15&&(b==null||Math.abs(o.s-t)<Math.abs(b.s-t)))b=o;if(b)errs.push(Math.round((b.s-t)*1000));else miss++}
  errs.sort((a,b)=>a-b);const q=p=>errs.length?errs[Math.min(errs.length-1,Math.floor(p*errs.length))]:null,ab=errs.map(Math.abs).sort((a,b)=>a-b);
  return{matched:errs.length,miss,median:q(0.5),p10:q(0.1),p90:q(0.9),absMed:ab[ab.length>>1],abs90:ab[Math.floor(ab.length*0.9)],within20:Math.round(ab.filter(v=>v<=20).length/ab.length*100)}},sjLog:()=>({ovt:overtoneDrop.last,ovtLog:(overtoneDrop.log||[]).slice(-20),n:strikeJoin.last,log:(strikeJoin.log||[]).slice(-30)}),pfNoteDbg:i=>{const o=PF.played[i][1];const x=lastX16,f0=440*Math.pow(2,(o.n-69)/12),T0=o.s-0.2,lg=[];for(let k=0;k<=46;k++)lg.push(+Math.log(pfPitchE(x,Math.round((T0+k*0.01)*16000),f0,1024)+1e-10).toFixed(1));return{n:o.n,s:o.s,lg,r:pfNoteCheck(o),len:x.length/16000}},pfTest:m=>{let c=0;if(m==='shift')notes.forEach((o,i)=>{if(!o.d&&i%2==0){o.s+=0.1;o.e+=0.1;c++}});if(m==='ghost'){for(let t=0.7;t<20;t+=1.3){notes.push({n:40+Math.round(t*7)%30,s:t,e:t+0.3,v:80});c++}}if(m==='held'){const add=[];for(const o of notes)if(!o.d&&o.e-o.s>0.8){add.push({n:o.n,s:o.s+0.5,e:o.e,v:o.v});o.e=o.s+0.5;c++}notes.push(...add)}notes.sort((a,b)=>a.s-b.s);return c},pfNC:()=>{const C=pfNotesCheck(30000);return C&&{n:C.all.length,on:C.on.length,late:C.late.length,early:C.early.length,held:C.held.length,none:C.none.length,med:C.offs.length?pfQ(C.offs,0.5):null}},pfDelay:ms=>{PF_TEST_DELAY=ms},_pf:()=>({PF,ctx,master}),pfCal:async()=>{ensureCtx();if(!PF.on)pfStart();await new Promise(r=>setTimeout(r,800));const out=[];
