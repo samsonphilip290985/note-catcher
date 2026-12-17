@@ -226,6 +226,15 @@ body:not(.devmode) .dev{display:none!important}
 </section>
 
 
+<section class="card dev" id="perfCard">
+<h2>Timing and load monitor</h2>
+<p class="hint">Play a song with this on. It measures how late each played note starts compared with where it should, and whether the phone was overloaded at that moment: slow screen frames, long busy spells of the processor, a delayed event loop, memory, and the audio engine's own load where the phone reports it.</p>
+<label class="chk"><input type="checkbox" id="pfOn"> Monitor while playing</label>
+<canvas id="pfCv" style="width:100%;height:190px;background:#111;border-radius:10px"></canvas>
+<pre id="pfTxt" style="white-space:pre-wrap;font:12px/1.45 ui-monospace,Menlo,monospace;margin:0"></pre>
+<div class="btns"><button class="btn" id="pfReset">Start again</button><button class="btn" id="pfCopy">Copy report</button></div>
+</section>
+
 <section class="card" id="shCard">
 <h2>Sheet music</h2>
 <p class="hint">Standard notation for the instrument on screen, with the key, time signature and chords worked out from the recording. Rhythms are rounded to the nearest beat division, so treat it as a starting point you can tidy up.</p>
@@ -1654,7 +1663,7 @@ const z=await blobZip(fs);done();let data=z;try{if(dl)data=new Uint8Array(await 
 $('glines').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;gSel=b.dataset.g||null;applyPolish();stats();lastT=au.currentTime||0});
 $('vsnd').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='vDl'){vDownload();return}
 const on=b.dataset.m==='1';ensureCtx();if(on&&!await vSeparate()){vBar();return}VS.on=on;vRoute(true);vBar()});
-window.__vs={chords:()=>chordTrack().map(c=>[+c.t.toFixed(2),c.name]),cur:()=>{const l=document.querySelector('#shCur');return l?[+l.getAttribute('x1'),+l.getAttribute('y1')]:null},sens:k=>({...sens[k]}),p7:()=>({on:!!(modelOut&&p7For===modelOut),busy:p7Busy,kind:kindAuto.piano}),tabTxt:()=>shTabText(),shLevel:v=>{$('shLevel').value=v;shRender()},shCount:()=>SH.data?SH.data.staves.map(S=>S.clef+':'+S.bars.flat().filter(e=>!e.rest).length):[],ed:()=>({edits:Object.fromEntries(Object.entries(EDITS).map(([k,v])=>[k,v.length])),sel:edSel?[edSel.n,edSel.s,edSel.e]:null,geo:GEO?{kbT:GEO.kbT,pps:GEO.pps,t:GEO.t,lo:GEO.lo,hi:GEO.hi}:null}),keyX:n=>GEO&&GEO.kx[n]?GEO.kx[n][0]+GEO.kx[n][1]/2:null,redec:k=>redecode(k),sh:()=>({on:SH.on,beats:SH.beats,auto:SH.meterAuto,chords:SH.data?SH.data.chords.map(c=>c.bar+':'+c.at+' '+c.name):[]}),shXml:()=>SH.data?shMusicXML(SH.data):'',shRe:()=>{SH.bpm=0;shRender()},lv(n,a,b){const bw=SR/N,b0=Math.round(440*2**((n-69)/12)/bw),r=[];for(let f=Math.round(a*FPS);f<Math.round(b*FPS);f+=4)r.push(+(spec[f*MAXB+b0]*1000).toFixed(1));return r},get VS(){return VS},gdrive(){const ns=parts.guitar||[];return ns.map(o=>({s:o.s,d:gDrive(o,ns)}))},g5k(a,b){if(!G5K)return null;const K=G5K,m=new Array(K.nk).fill(0);let c=0;for(let f=Math.floor(a*MFPS);f<Math.min(K.T,b*MFPS);f++){for(let q=0;q<K.nk;q++)m[q]+=K.kinds[f*K.nk+q];c++}return m.map(x=>+(x/Math.max(1,c)).toFixed(3))},vprints(){const ns=parts.voice||[];return ns.map(o=>({n:o.n,s:o.s,e:o.e,line:o.line,vp:voicePrint(o,ns)}))},polish(k){delete polCache[k];return polishedFor(k)},async fillReady(){await fillLoad();return !!FILL.W},fillDone:()=>FILL.res,joined:()=>JOINED,strs:()=>{const r=strSplit();return{ns:r.ns,np:r.np,split:r.split}},strList:()=>(parts.piano||[]).filter(o=>o.n).map(o=>[o.n,+o.s.toFixed(2),+((o.strE||o.e)-o.s).toFixed(2),o.str?1:0,+(o.strA||0).toFixed(2),+(o.strV||0).toFixed(2)]),recTone:()=>{const R=recTone();return{A:R.A,D:R.D,mix:R.mix,h:R.h}},keepOn:()=>KEEPON,strikes:k=>(parts[k]||[]).map(o=>[o.n,+o.s.toFixed(2),+fluxAt(o.s).toFixed(2),o.v0!=null?o.v0:o.v]),vels:k=>(parts[k]||[]).map(o=>[o.n,o.v,o.v0]),attackDbg:k=>{const P=parts[k]||[];return P.map(o=>{const f0=440*2**((o.n-69)/12),bw=SR/N,L=t=>{const f=Math.max(0,Math.min(frames-1,Math.round(t*FPS)));return lvlAt(b=>spec[f*MAXB+b],bw,f0)};return[o.n,+o.s.toFixed(2),o.v,o.v0,+(L(o.s+0.08)/(L(o.s-0.1)+1e-9)).toFixed(2)]})},dynDbg:k=>{const key=kindFor(k),P=parts[k]||[];return{key,loaded:!!SP.buf[key],rows:P.slice(0,14).map(o=>[o.n,+o.s.toFixed(2),o.v,o.v0,+((origLvl(o)||0)*1e3).toFixed(3),+((sampLvl(key,o.n)||0)*1e3).toFixed(3)])}},setPart(k,ns){parts[k]=ns},info2:k=>polInfo[k],tempo:()=>shTempo(),vNames,vSeparate,sepEnsure,sepAllKeys,info:()=>({n:(parts.voice||[]).length,lines:vCount,names:vNames(),bar:!$('vsnd').hidden,cur:VS.cur,muted:au.muted,txt:$('vsTxt').textContent}),setVoice(ns,c){parts.voice=ns;vCount=c;if(st.preset==='voice'){notes=ns;applyPolish()}}};
+window.__vs={pf:()=>pfReport(),pfOn:()=>{$('pfOn').checked=true;pfStart()},chords:()=>chordTrack().map(c=>[+c.t.toFixed(2),c.name]),cur:()=>{const l=document.querySelector('#shCur');return l?[+l.getAttribute('x1'),+l.getAttribute('y1')]:null},sens:k=>({...sens[k]}),p7:()=>({on:!!(modelOut&&p7For===modelOut),busy:p7Busy,kind:kindAuto.piano}),tabTxt:()=>shTabText(),shLevel:v=>{$('shLevel').value=v;shRender()},shCount:()=>SH.data?SH.data.staves.map(S=>S.clef+':'+S.bars.flat().filter(e=>!e.rest).length):[],ed:()=>({edits:Object.fromEntries(Object.entries(EDITS).map(([k,v])=>[k,v.length])),sel:edSel?[edSel.n,edSel.s,edSel.e]:null,geo:GEO?{kbT:GEO.kbT,pps:GEO.pps,t:GEO.t,lo:GEO.lo,hi:GEO.hi}:null}),keyX:n=>GEO&&GEO.kx[n]?GEO.kx[n][0]+GEO.kx[n][1]/2:null,redec:k=>redecode(k),sh:()=>({on:SH.on,beats:SH.beats,auto:SH.meterAuto,chords:SH.data?SH.data.chords.map(c=>c.bar+':'+c.at+' '+c.name):[]}),shXml:()=>SH.data?shMusicXML(SH.data):'',shRe:()=>{SH.bpm=0;shRender()},lv(n,a,b){const bw=SR/N,b0=Math.round(440*2**((n-69)/12)/bw),r=[];for(let f=Math.round(a*FPS);f<Math.round(b*FPS);f+=4)r.push(+(spec[f*MAXB+b0]*1000).toFixed(1));return r},get VS(){return VS},gdrive(){const ns=parts.guitar||[];return ns.map(o=>({s:o.s,d:gDrive(o,ns)}))},g5k(a,b){if(!G5K)return null;const K=G5K,m=new Array(K.nk).fill(0);let c=0;for(let f=Math.floor(a*MFPS);f<Math.min(K.T,b*MFPS);f++){for(let q=0;q<K.nk;q++)m[q]+=K.kinds[f*K.nk+q];c++}return m.map(x=>+(x/Math.max(1,c)).toFixed(3))},vprints(){const ns=parts.voice||[];return ns.map(o=>({n:o.n,s:o.s,e:o.e,line:o.line,vp:voicePrint(o,ns)}))},polish(k){delete polCache[k];return polishedFor(k)},async fillReady(){await fillLoad();return !!FILL.W},fillDone:()=>FILL.res,joined:()=>JOINED,strs:()=>{const r=strSplit();return{ns:r.ns,np:r.np,split:r.split}},strList:()=>(parts.piano||[]).filter(o=>o.n).map(o=>[o.n,+o.s.toFixed(2),+((o.strE||o.e)-o.s).toFixed(2),o.str?1:0,+(o.strA||0).toFixed(2),+(o.strV||0).toFixed(2)]),recTone:()=>{const R=recTone();return{A:R.A,D:R.D,mix:R.mix,h:R.h}},keepOn:()=>KEEPON,strikes:k=>(parts[k]||[]).map(o=>[o.n,+o.s.toFixed(2),+fluxAt(o.s).toFixed(2),o.v0!=null?o.v0:o.v]),vels:k=>(parts[k]||[]).map(o=>[o.n,o.v,o.v0]),attackDbg:k=>{const P=parts[k]||[];return P.map(o=>{const f0=440*2**((o.n-69)/12),bw=SR/N,L=t=>{const f=Math.max(0,Math.min(frames-1,Math.round(t*FPS)));return lvlAt(b=>spec[f*MAXB+b],bw,f0)};return[o.n,+o.s.toFixed(2),o.v,o.v0,+(L(o.s+0.08)/(L(o.s-0.1)+1e-9)).toFixed(2)]})},dynDbg:k=>{const key=kindFor(k),P=parts[k]||[];return{key,loaded:!!SP.buf[key],rows:P.slice(0,14).map(o=>[o.n,+o.s.toFixed(2),o.v,o.v0,+((origLvl(o)||0)*1e3).toFixed(3),+((sampLvl(key,o.n)||0)*1e3).toFixed(3)])}},setPart(k,ns){parts[k]=ns},info2:k=>polInfo[k],tempo:()=>shTempo(),vNames,vSeparate,sepEnsure,sepAllKeys,info:()=>({n:(parts.voice||[]).length,lines:vCount,names:vNames(),bar:!$('vsnd').hidden,cur:VS.cur,muted:au.muted,txt:$('vsTxt').textContent}),setVoice(ns,c){parts.voice=ns;vCount=c;if(st.preset==='voice'){notes=ns;applyPolish()}}};
 function voiceDup(t0,L){const v=(parts.voice||[]).filter(o=>o.s>=t0&&o.s<t0+L);if(!v.length)return 1;const o=[];for(const k of mParts)if(k!=='drums')for(const n of parts[k]||[])if(n.s>=t0-0.1&&n.s<t0+L+0.1)o.push(n);
 let d=0;for(const n of v)if(o.some(m=>Math.abs(m.s-n.s)<0.06&&(m.n-n.n)%12===0))d++;return d/v.length}
 window.nc={_parts:()=>parts,render:ncRenderParts,state:ncState,set:ncSet,notes:ncNotes,ready:()=>$('ov').hidden&&!!modelOut};
@@ -1791,6 +1800,49 @@ function chordTrack(){const key=Object.keys(parts).map(k=>k+(parts[k]||[]).lengt
   const D={u,bar:beats*u,beats,nBars:Math.ceil((Math.max(...ns.map(o=>o.e))-b0)/(beats*u*step))+1,key:shKey()};
   CHT.list=shChords(D,b0,step).map(c=>({t:b0+(c.bar*D.bar+c.at)*step,name:c.name}))}catch(e){}
  return CHT.list}
+// ---------------- timing and load monitor (developer) ----------------
+// A web page can't read the processor percentage, so this measures what overload does: late notes, slow frames,
+// long busy spells (the browser's own 'long task' reports), event-loop delay, memory, and the audio engine's load where offered.
+const PF={on:false,t0:0,notes:[],frames:[],long:[],lag:[],clock:[],audio:[],heap:[],lastFrame:0,lastClock:-1,lastClockAt:0,obs:null,lagT:null,rc:null};
+const pfNow=()=>performance.now();
+function pfNote(t,o,r){if(au.paused)return;PF.notes.push([pfNow(),Math.max(0,(t-o.s)/(r||1))*1000])}
+function pfFrame(){const n=pfNow();if(PF.lastFrame&&!au.paused)PF.frames.push([n,n-PF.lastFrame]);PF.lastFrame=n;
+ const c=au.currentTime;if(c!==PF.lastClock){if(PF.lastClock>=0&&!au.paused)PF.clock.push([n,n-PF.lastClockAt]);PF.lastClock=c;PF.lastClockAt=n}}
+function pfStart(){PF.on=true;PF.t0=pfNow();for(const k of['notes','frames','long','lag','clock','audio','heap'])PF[k]=[];
+ try{PF.obs=new PerformanceObserver(l=>{for(const e of l.getEntries())PF.long.push([e.startTime,e.duration])});PF.obs.observe({type:'longtask',buffered:false})}catch(e){PF.obs=null}
+ let exp=pfNow()+100;PF.lagT=setInterval(()=>{const n=pfNow();PF.lag.push([n,Math.max(0,n-exp)]);exp=n+100;if(performance.memory)PF.heap.push([n,performance.memory.usedJSHeapSize/1048576])},100);
+ try{if(ctx&&ctx.renderCapacity&&!PF.rc){PF.rc=ctx.renderCapacity;PF.rc.addEventListener('update',e=>{PF.audio.push([pfNow(),e.averageLoad*100,e.peakLoad*100,e.underrunRatio*100])});PF.rc.start({updateInterval:1})}}catch(e){}
+ pfLoop()}
+function pfStop(){PF.on=false;if(PF.obs)PF.obs.disconnect();clearInterval(PF.lagT);try{if(PF.rc)PF.rc.stop();PF.rc=null}catch(e){}}
+const pfQ=(a,q)=>{if(!a.length)return 0;const b=a.slice().sort((x,y)=>x-y);return b[Math.min(b.length-1,Math.floor(q*(b.length-1)))]};
+function pfReport(){const W=30000,n=pfNow(),rec=a=>a.filter(x=>n-x[0]<W);const N=rec(PF.notes),F=rec(PF.frames),L=rec(PF.long),G=rec(PF.lag),C=rec(PF.clock),A=rec(PF.audio),Hh=rec(PF.heap);
+ const late=N.map(x=>x[1]),busy=[...L.map(x=>[x[0],x[0]+x[1]]),...F.filter(x=>x[1]>50).map(x=>[x[0]-x[1],x[0]]),...G.filter(x=>x[1]>50).map(x=>[x[0]-x[1],x[0]])];
+ const bad=N.filter(x=>x[1]>40),badBusy=bad.filter(x=>busy.some(b=>x[0]>=b[0]-30&&x[0]<=b[1]+250)).length;
+ const out=[`Last 30 s of playback · ${N.length} notes played`,
+ `Notes started late by: typical ${pfQ(late,0.5).toFixed(0)} ms, 95% within ${pfQ(late,0.95).toFixed(0)} ms, worst ${pfQ(late,1).toFixed(0)} ms`,
+ `Screen frames: typical ${pfQ(F.map(x=>x[1]),0.5).toFixed(0)} ms, slow (>50 ms) ${F.filter(x=>x[1]>50).length} times`,
+ `Processor busy spells (long tasks): ${L.length}${PF.obs?'':' (this browser does not report them)'}, longest ${pfQ(L.map(x=>x[1]),1).toFixed(0)} ms`,
+ `Event-loop delay: typical ${pfQ(G.map(x=>x[1]),0.5).toFixed(0)} ms, worst ${pfQ(G.map(x=>x[1]),1).toFixed(0)} ms`,
+ `Song clock updates every ${pfQ(C.map(x=>x[1]),0.5).toFixed(0)} ms (worst ${pfQ(C.map(x=>x[1]),1).toFixed(0)} ms)`,
+ A.length?`Audio engine load: average ${pfQ(A.map(x=>x[1]),0.5).toFixed(0)}%, peak ${pfQ(A.map(x=>x[2]),1).toFixed(0)}%, dropouts ${pfQ(A.map(x=>x[3]),1).toFixed(1)}%`:'Audio engine load: not reported by this browser',
+ Hh.length?`Memory in use: ${Hh[Hh.length-1][1].toFixed(0)} MB (limit ${(performance.memory.jsHeapSizeLimit/1048576).toFixed(0)} MB)`:'Memory: not reported by this browser'+(navigator.deviceMemory?` (phone has about ${navigator.deviceMemory} GB)`:''),
+ `Processor cores: ${navigator.hardwareConcurrency||'?'} · audio output delay ${ctx?((ctx.baseLatency||0)*1000+(ctx.outputLatency||0)*1000).toFixed(0):'?'} ms`,''];
+ let v;if(N.length<10)v='Play for a while to get a verdict.';
+ else if(!bad.length)v='Verdict: notes land on time (none later than 40 ms). Timing problems you hear are not from overload: look at where the notes were found.';
+ else if(badBusy/bad.length>=0.6)v=`Verdict: overload. ${badBusy} of ${bad.length} late notes came during a busy spell or slow frame.`;
+ else if(pfQ(C.map(x=>x[1]),0.5)>40)v=`Verdict: the song clock moves in steps of about ${pfQ(C.map(x=>x[1]),0.5).toFixed(0)} ms, so notes start in steps too. Not overload.`;
+ else v=`Verdict: mostly not overload. Only ${badBusy} of ${bad.length} late notes came during a busy spell.`;
+ out.push(v);return out.join('\n')}
+function pfDraw(){const cv=$('pfCv');if(!cv||!cv.offsetParent)return;const W=cv.clientWidth,H=cv.clientHeight,d=devicePixelRatio||1;if(cv.width!==W*d){cv.width=W*d;cv.height=H*d}
+ const c=cv.getContext('2d');c.setTransform(d,0,0,d,0,0);c.clearRect(0,0,W,H);const n=pfNow(),span=30000,X=t=>W-(n-t)/span*W;
+ const lanes=[['Note lateness (ms)',PF.notes,200,'#ff8a5c'],['Frame time (ms)',PF.frames,120,'#5cb8ff'],['Busy spells (ms)',PF.long,200,'#ffd166'],['Audio load (%)',PF.audio,100,'#7ee081']],lh=H/lanes.length;
+ c.font='11px system-ui';lanes.forEach(([lab,data,mx,col],i)=>{const y0=i*lh;c.fillStyle='rgba(255,255,255,0.06)';c.fillRect(0,y0+lh-1,W,1);c.fillStyle=col;
+  for(const p of data){const x=X(p[0]);if(x<0)continue;const v=Math.min(mx,p[1]),h=v/mx*(lh-14);c.fillRect(x-1,y0+lh-1-h,2,h)}
+  c.fillStyle='rgba(255,255,255,0.75)';c.fillText(lab,6,y0+12)})}
+function pfLoop(){if(!PF.on)return;pfDraw();const now=pfNow();if(!PF.lastTxt||now-PF.lastTxt>1000){PF.lastTxt=now;$('pfTxt').textContent=pfReport()}setTimeout(pfLoop,250)}
+$('pfOn').addEventListener('change',e=>{if(e.target.checked)pfStart();else pfStop()});
+$('pfReset').addEventListener('click',()=>{if(PF.on){pfStop();pfStart()}});
+$('pfCopy').addEventListener('click',()=>{const t=pfReport();try{navigator.clipboard.writeText(t);say('Report copied.')}catch(e){}});
 let GEO=null,edSel=null;const EDITS={},EDUNDO=[];
 function edMatch(ns,n,s){let best=null,bd=0.06;for(const o of ns){if(o.n!==n)continue;const d=Math.abs(o.s-s);if(d<bd){bd=d;best=o}}return best}
 function edApply(ns,op){if(op.t==='add'){ns.push({...op.o});return true}const o=edMatch(ns,op.n,op.s);if(!o)return false;
@@ -1839,14 +1891,14 @@ const REPC=new WeakMap();
 function repIndex(ns){let m=REPC.get(ns);if(m)return m;m=new Map();const last={};for(const o of ns){if(o.d||!o.n)continue;const p=last[o.n];m.set(o,p&&o.s-p.e<0.3?(m.get(p)||0)+1:0);last[o.n]=o}REPC.set(ns,m);return m}
 function shadeCol(h,f){const n=parseInt(h.slice(1),16);let r=n>>16,g=n>>8&255,b=n&255;if(f<0){r*=1+f;g*=1+f;b*=1+f}else{r+=(255-r)*f;g+=(255-g)*f;b+=(255-b)*f}return`rgb(${r|0},${g|0},${b|0})`}
 function keyCol(o,base,RP,t){const rp=RP.get(o)||0,since=t-o.s;let c=shadeCol(base,rp%2?-0.28:0);if(rp>0&&since<0.1)c=shadeCol(base,0.55*(1-since/0.1));return c}
-function frame(){
+function frame(){if(PF.on)pfFrame();
 requestAnimationFrame(frame);
 let t=au.currentTime||0;
 if(loopB!=null&&!au.paused&&t>=loopB){t=loopA!=null?loopA:0;au.currentTime=t;lastT=t}
 if(!au.paused&&VS.cur==null){if(t<lastT-0.05||t-lastT>0.5)lastT=t;else{const r=au.playbackRate||1;
 if(allParts){for(const k of Object.keys(parts)){const ns=parts[k];if(!ns||!ns.length||allSkip.has(k))continue;let a=0,b=ns.length;while(a<b){const m=(a+b)>>1;if(ns[m].s<=lastT)a=m+1;else b=m}
-for(let i=a;i<ns.length&&ns[i].s<=t;i++){const o=ns[i];if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,k,o)}}}
-else for(let i=firstAfter(lastT);i<notes.length&&notes[i].s<=t;i++){const o=notes[i];if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,undefined,o)}lastT=t}}else lastT=t;
+for(let i=a;i<ns.length&&ns[i].s<=t;i++){const o=ns[i];if(PF.on)pfNote(t,o,r);if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,k,o)}}}
+else for(let i=firstAfter(lastT);i<notes.length&&notes[i].s<=t;i++){const o=notes[i];if(PF.on)pfNote(t,o,r);if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,undefined,o)}lastT=t}}else lastT=t;
 $('time').textContent=fmt(t)+' / '+fmt(dur);if(document.activeElement!==$('seek'))$('seek').value=t;
 if(!W)return;
 g.setTransform(dpr,0,0,dpr,0,0);
