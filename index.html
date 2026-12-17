@@ -165,6 +165,7 @@ body:not(.devmode) .dev{display:none!important}
 <p>The app blends between the two as the music gets busier or calmer. Stray notes in calm passages? Lower the first. Missing notes in fast runs? Raise the second.</p>
 <label class="chk"><input type="checkbox" id="p7On" checked> Piano notes from the round 8 piano model (many pianos)</label>
 <label class="chk"><input type="checkbox" id="tkOn"> Best piano notes: Transkun (much more accurate in tests; one-time 57 MB download, then a few minutes per song)</label>
+<label class="chk"><input type="checkbox" id="tkPed" checked> With Transkun: hold notes while the pianist's sustain pedal is down</label>
 <p class="hint" id="tkTxt" style="margin:0 0 6px"></p>
 <label class="chk"><input type="checkbox" id="mSnap"> Snap notes to the beat</label>
 <p id="mFix"></p>
@@ -728,7 +729,7 @@ for(let f=0;f<T;f++){const v=M.drums[f*5+c];if(v<=thd[c](f))continue;const a=f?M
 out.push({d:DORD[c],s:f/MFPS,e:f/MFPS+0.12,v:Math.min(127,Math.round(40+87*v))});pf=f}}
 return out.sort((a,b)=>a.s-b.s)}
 function redecode(k){if(SCORE){parts[k]=(SCORE[k]||[]).map(o=>({...o}));if(st.preset===k){notes=parts[k];syncModel();applyPolish()}return}
-if(k==='piano'&&typeof tkReady==='function'&&tkReady()){let ns=TK.notes.map(o=>({...o}));mInfo[k]='Piano notes found by Transkun ('+ns.length+').';ns=edReplay(k,ns);parts[k]=ns;noteDyn(k,ns);heldPre(ns);if(st.preset===k){notes=ns;syncModel();applyPolish()}return}if(!modelOut)return;let ns=k==='drums'?decodeDrums():decodeFam(k);
+if(k==='piano'&&typeof tkReady==='function'&&tkReady()){let ns=TK.notes.map(o=>({...o}));mInfo[k]='Piano notes found by Transkun ('+ns.length+').';ns=edReplay(k,ns);parts[k]=ns;noteDyn(k,ns);heldPre(ns);if(PEDAL_ON())for(const o of ns)if(o.pe>o.e)HELDT.set(o,Math.max(HELDT.get(o)||o.e,o.pe));if(st.preset===k){notes=ns;syncModel();applyPolish()}return}if(!modelOut)return;let ns=k==='drums'?decodeDrums():decodeFam(k);
 const tp=findTempo(ns);if(snapM[k]&&tp){snapNotes(ns,tp);ns.sort((a,b)=>a.s-b.s||(a.n||0)-(b.n||0))}
 loudnessToVel(ns,k==='drums');
 if(PRE[k].tun)assignFrets(ns,PRE[k].tun);
@@ -1353,7 +1354,7 @@ function gDrive(o,ns){if(!spec||!frames)return null;const bw=SR/N,b0=Math.round(
 function gGroups(){return GT_ORD.filter(g=>(parts.guitar||[]).some(o=>o.g===g))}
 function showGLines(){const el=$('glines');if(!el)return;const gs=gGroups(),on=st.preset==='guitar'&&(curView||st.preset)==='guitar'&&gs.length>1;el.hidden=!on;if(!on)return;
  el.innerHTML=`<button type="button" data-g="" aria-pressed="${!gSel}">All guitars</button>`+gs.map(g=>`<button type="button" data-g="${g}" aria-pressed="${gSel===g}">${GT_LABEL[g]}</button>`).join('')}
-async function ensurePiano7(){const M=modelOut;if(!M||p7For===M||p7Busy||!lastX16||MW7===false||($('p7On')&&!$('p7On').checked))return;p7Busy=true;const my=job;
+async function ensurePiano7(){const M=modelOut;if(!M||p7For===M||p7Busy||!lastX16||MW7===false||($('p7On')&&!$('p7On').checked&&!(typeof TK!=='undefined'&&TK.want)))return;p7Busy=true;const my=job;
 try{if(!MW7){busy('Loading the piano model…',0);MW7=await loadWeights(MODEL7_URL,MODEL5_PARTS,MODEL5_BYTES,MAN5);if(!MW7){MW7=false;return}}if(my!==job)return;
 const r=await runModel(lastX16,my,MW7,MAN5,'Sharpening the piano with the piano model…');if(!r||my!==job||modelOut!==M||r.T!==M.T)return;
 if(!M.p6){M.p6={on:new Float32Array(M.T*88),fr:new Float32Array(M.T*88)};for(let f=0;f<M.T;f++)for(let p=0;p<88;p++){M.p6.on[f*88+p]=M.onset[f*352+p];M.p6.fr[f*88+p]=M.frame[f*352+p]}}
@@ -2234,8 +2235,13 @@ async function tkTranscribe(mono,my,segSec){segSec=segSec||16;const hs=segSec/2,
   for(const e of notes){e.s=Math.max(0,e.s+beginTime);e.e=Math.max(e.s,e.e+beginTime);const L=byP[e.p]||(byP[e.p]=[]),le=L[L.length-1];
    if(le&&e.s<le.e){if(e.on)L[L.length-1]=e;else{le.off=e.off;le.e=Math.max(e.e,le.e)}continue}if(e.on)L.push(e)}
   await new Promise(r=>setTimeout(r,0))}
+ const ped=(byP[-64]||[]).filter(e=>e.e>e.s).map(e=>[e.s,e.e]);TK.pedal=ped;
  const out=[];for(const p in byP){const L=byP[p];if(L.length)L[L.length-1].off=true;for(let i=0;i<L.length;i++){const e=L[i];if(!e.off||e.p<21)continue;const nx=L[i+1];const en=nx&&nx.s<e.e?nx.s:e.e;if(en-e.s>0.005)out.push({n:e.p,s:+e.s.toFixed(4),e:+en.toFixed(4),v:Math.max(1,e.v)})}}
- out.sort((a,b)=>a.s-b.s||a.n-b.n);return out}
+ out.sort((a,b)=>a.s-b.s||a.n-b.n);
+ // sustain pedal: a note released while the pedal is down keeps sounding until the pedal comes up (or the same key is struck again)
+ const nxt={};for(let i=out.length-1;i>=0;i--){const o=out[i];o.nx=nxt[o.n];nxt[o.n]=o.s}
+ for(const o of out){const pd=ped.find(q=>q[0]<=o.e+0.02&&q[1]>o.e);if(pd){let pe=pd[1];if(o.nx!=null)pe=Math.min(pe,o.nx);if(pe>o.e+0.03)o.pe=+pe.toFixed(4)}delete o.nx}
+ return out}
 async function tkRun(){if(!TK.want)return;if(TK.busy){TK.job++;TK.pending=true;return}if(typeof origAB==='undefined'||!origAB){tkSay('Load a recording, then Transkun finds its piano notes.');return}
  if(TK.for===songKey&&TK.notes){redecode('piano');return}
  const my=++TK.job,key=songKey,ab=origAB;TK.busy=true;const t0=performance.now();
@@ -2246,13 +2252,15 @@ async function tkRun(){if(!TK.want)return;if(TK.busy){TK.job++;TK.pending=true;r
   if(my!==TK.job||key!==songKey)return;
   if(TK.ep==='webgpu'&&(!ns||!ns.length)){tkSay('The fast mode gave no notes on this phone, trying the slower safe mode…');await tkToWasm();ns=await tkTranscribe(x,my,TK.seg)}
   if(!ns||my!==TK.job||key!==songKey)return;
-  TK.notes=ns;TK.for=key;redecode('piano');tkSay('Piano notes by Transkun: '+ns.length+' notes, found in '+Math.round((performance.now()-t0)/1000)+' s ('+(TK.ep==='webgpu'?'fast mode':'safe mode')+').')}
+  TK.notes=ns;TK.for=key;redecode('piano');tkSay('Piano notes by Transkun: '+ns.length+' notes'+(TK.pedal&&TK.pedal.length?', '+TK.pedal.length+' sustain pedal presses':'')+', found in '+Math.round((performance.now()-t0)/1000)+' s ('+(TK.ep==='webgpu'?'fast mode':'safe mode')+').')}
  catch(e){tkSay('Transkun could not run on this device ('+(e&&e.message||e)+'). The app\'s own piano notes are used.')}
  finally{TK.busy=false;if(TK.pending){TK.pending=false;tkRun()}}}
 $('tkOn').checked=TK.want;
 $('tkOn').addEventListener('change',e=>{TK.want=e.target.checked;try{localStorage.setItem('ncTK',TK.want?'1':'0')}catch(x){}
- if(TK.want)tkRun();else{TK.job++;TK.busy=false;tkSay('');redecode('piano')}});
+ if(TK.want){tkRun();if(typeof ensurePiano7==='function')ensurePiano7()}else{TK.job++;TK.busy=false;tkSay('');if($('p7On')&&!$('p7On').checked&&typeof piano7Off==='function')piano7Off();redecode('piano')}});
 
+function PEDAL_ON(){const e=$('tkPed');return!e||e.checked}
+$('tkPed').addEventListener('change',()=>redecode('piano'));
 cv.addEventListener('pointerdown',edDown);cv.addEventListener('pointermove',edMove);cv.addEventListener('pointerup',edUp);cv.addEventListener('pointercancel',edCancel);
 $('edAdd').onclick=()=>{ED.add=!ED.add;$('edAdd').classList.toggle('on',ED.add);if(ED.add){edSel=null;edShow();$('edTxt').textContent='Tap where the new note should start, above its key.'}else edShow()};
 $('edZin').onclick=()=>edZoom(2);$('edZout').onclick=()=>edZoom(0.5);
@@ -2280,8 +2288,8 @@ let t=au.currentTime||0;
 if(loopB!=null&&!au.paused&&t>=loopB){t=loopA!=null?loopA:0;au.currentTime=t;lastT=t}
 if(!au.paused&&VS.cur==null){if(t<lastT-0.05||t-lastT>0.5)lastT=t;else{const r=au.playbackRate||1,LD=LAT.on?LAT.ms/1000*r:0;
 if(allParts){for(const k of Object.keys(parts)){const ns=(SH.playOn&&SH.list&&k===st.preset)?SH.list:parts[k];if(!ns||!ns.length||allSkip.has(k))continue;let a=0,b=ns.length;while(a<b){const m=(a+b)>>1;if(ns[m].s<=lastT+LD)a=m+1;else b=m}
-for(let i=a;i<ns.length&&ns[i].s<=t+LD;i++){const o=ns[i];if(PF.on)pfNote(t,o,r);if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,k,o)}}}
-else for(let i=firstAfter(lastT+LD);i<notes.length&&notes[i].s<=t+LD;i++){const o=notes[i];if(PF.on)pfNote(t,o,r);if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,undefined,o)}lastT=t}}else lastT=t;
+for(let i=a;i<ns.length&&ns[i].s<=t+LD;i++){const o=ns[i];if(PF.on)pfNote(t,o,r);if(o.d)drumVoice(o.d,o.v);else voice(o.n,((o.pe&&PEDAL_ON()?o.pe:o.e)-o.s)/r,o.v,k,o)}}}
+else for(let i=firstAfter(lastT+LD);i<notes.length&&notes[i].s<=t+LD;i++){const o=notes[i];if(PF.on)pfNote(t,o,r);if(o.d)drumVoice(o.d,o.v);else voice(o.n,((o.pe&&PEDAL_ON()?o.pe:o.e)-o.s)/r,o.v,undefined,o)}lastT=t}}else lastT=t;
 $('time').textContent=fmt(t)+' / '+fmt(dur);if(document.activeElement!==$('seek'))$('seek').value=t;
 if(!W)return;
 g.setTransform(dpr,0,0,dpr,0,0);
