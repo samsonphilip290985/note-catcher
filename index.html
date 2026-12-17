@@ -185,6 +185,10 @@ body:not(.devmode) .dev{display:none!important}
 <label class="dev chk"><input type="checkbox" id="ovtDrop"> Drop a note that is only the overtone of a lower note still sounding (no strike of its own in the recording)</label>
 <label class="dev chk"><input type="checkbox" id="strikeJoin"> Join a repeat of a still-ringing note into it unless the recording shows a new strike at that pitch</label>
 <label class="dev row"><span>Loudness of each note <em id="dynV"></em></span><select id="dyn"><option value="even" selected>Even (as before)</option><option value="rec">As in the recording (try it)</option></select></label>
+<label class="chk"><input type="checkbox" id="latOn"> Make up for this phone's sound delay (play the found notes a little early so they sound in time with the keys and the original)</label>
+<div id="latBox" hidden><label class="row"><span>Sound delay <em id="latV"></em></span><input id="latMs" type="range" min="0" max="400" step="5" value="0"></label>
+<div class="btns"><button class="btn" id="latMeasure">Measure this phone</button></div>
+<p class="hint" id="latTxt" style="margin:2px 0 6px">With Bluetooth headphones or a speaker, tap Measure while they are connected. Fine-tune by ear: turn the original up and slide until the notes and the original sound together.</p></div>
 <label class="row"><span>Original recording volume <em id="orgV"></em></span><input id="org" type="range" min="0" max="1" step="0.05" value="0"></label>
 <label class="row">Fall speed<select id="look"><option value="4">Slow</option><option value="2.6" selected>Normal</option><option value="1.6">Fast</option></select></label>
 <label class="dev row">Left / right hand split<select id="split"><option value="48">C3</option><option value="55">G3</option><option value="60" selected>C4 (middle C)</option><option value="67">G4</option></select></label>
@@ -2139,10 +2143,23 @@ function edMod(f){const o=edSel;if(!o)return;const to={n:o.n,s:o.s,e:o.e};f(to);
 function settingsDump(){const o={app:'Note catcher',when:new Date().toISOString(),song:base||'',instrument:st.preset,time:+(au.currentTime||0).toFixed(2),speed:au.playbackRate,
  model:{piano:PMODEL,th:P8_TH,pianoModelOn:!!(p7For&&p7For===modelOut)},sens:JSON.parse(JSON.stringify(sens)),
  sheet:{on:SH.on,bpm:SH.bpm,auto:SH.auto,beat0:SH.beat0,beats:SH.beats,meterSel:SH.meterSel,playOn:!!SH.playOn},
- latencyMs:typeof ctx!=='undefined'&&ctx?{base:Math.round((ctx.baseLatency||0)*1000),out:Math.round((ctx.outputLatency||0)*1000)}:null,polish:!!polishOn,allParts:!!allParts,notes:(parts[st.preset]||[]).length,firstNotes:(parts[st.preset]||[]).filter(x=>x.n).slice(0,8).map(x=>[x.n,+x.s.toFixed(3)]),controls:{}};
+ latencyMs:typeof ctx!=='undefined'&&ctx?{base:Math.round((ctx.baseLatency||0)*1000),out:Math.round((ctx.outputLatency||0)*1000)}:null,soundDelay:{...LAT},polish:!!polishOn,allParts:!!allParts,notes:(parts[st.preset]||[]).length,firstNotes:(parts[st.preset]||[]).filter(x=>x.n).slice(0,8).map(x=>[x.n,+x.s.toFixed(3)]),controls:{}};
  for(const el of document.querySelectorAll('input[id],select[id]')){if(el.type==='file'||el.type==='url'||el.closest('#tuCard'))continue;o.controls[el.id]=el.type==='checkbox'?el.checked:el.value}
  try{o.learned=JSON.parse(localStorage.getItem('nc_tune')||'{}')}catch(e){}return JSON.stringify(o)}
 $('setCopy').onclick=()=>{const t=settingsDump(),a=$('setTxt');a.value=t;a.hidden=false;a.select();let ok=false;try{navigator.clipboard.writeText(t).then(()=>say('Settings copied. Paste them to Claude.'),()=>say('Select the text below and copy it.'));ok=true}catch(e){}if(!ok)say('Select the text below and copy it.')};
+// Phone sound delay: the played notes go through the phone's audio output (and any Bluetooth link), which adds a delay the
+// original recording's clock already allows for. When on, each note is started that much early so it is heard on time.
+const LAT={on:false,ms:0};try{const j=JSON.parse(localStorage.getItem('ncLat')||'null');if(j){LAT.on=!!j.on;LAT.ms=+j.ms||0}}catch(e){}
+function latSave(){try{localStorage.setItem('ncLat',JSON.stringify(LAT))}catch(e){}}
+function latShow(){$('latOn').checked=LAT.on;$('latBox').hidden=!LAT.on;$('latMs').value=LAT.ms;$('latV').textContent=Math.round(LAT.ms)+' ms'}
+function latMeasure(){try{ensureCtx();if(ctx.state==='suspended')ctx.resume()}catch(e){}
+ setTimeout(()=>{if(typeof ctx==='undefined'||!ctx){$('latTxt').textContent='Could not measure yet. Press play once, then tap Measure again.';return}
+  const ms=Math.round(((ctx.baseLatency||0)+(ctx.outputLatency||0))*1000);
+  if(!ms){$('latTxt').textContent='This phone did not report its delay. Set it by ear: turn the original up and slide until the notes and the original sound together.';return}
+  LAT.ms=Math.min(400,ms);latSave();latShow();$('latTxt').textContent='Measured '+ms+' ms on this phone'+(ms>120?' (looks like Bluetooth)':'')+'. Fine-tune by ear if needed.'},400)}
+$('latOn').addEventListener('change',e=>{LAT.on=e.target.checked;latSave();latShow();if(LAT.on&&!LAT.ms)latMeasure()});
+$('latMs').addEventListener('input',e=>{LAT.ms=+e.target.value;latSave();$('latV').textContent=Math.round(LAT.ms)+' ms'});
+$('latMeasure').onclick=latMeasure;latShow();
 cv.addEventListener('pointerdown',edDown);cv.addEventListener('pointermove',edMove);cv.addEventListener('pointerup',edUp);cv.addEventListener('pointercancel',edCancel);
 $('edAdd').onclick=()=>{ED.add=!ED.add;$('edAdd').classList.toggle('on',ED.add);if(ED.add){edSel=null;edShow();$('edTxt').textContent='Tap where the new note should start, above its key.'}else edShow()};
 $('edZin').onclick=()=>edZoom(2);$('edZout').onclick=()=>edZoom(0.5);
@@ -2168,10 +2185,10 @@ function frame(){if(PF.on)pfFrame();
 requestAnimationFrame(frame);
 let t=au.currentTime||0;
 if(loopB!=null&&!au.paused&&t>=loopB){t=loopA!=null?loopA:0;au.currentTime=t;lastT=t}
-if(!au.paused&&VS.cur==null){if(t<lastT-0.05||t-lastT>0.5)lastT=t;else{const r=au.playbackRate||1;
-if(allParts){for(const k of Object.keys(parts)){const ns=(SH.playOn&&SH.list&&k===st.preset)?SH.list:parts[k];if(!ns||!ns.length||allSkip.has(k))continue;let a=0,b=ns.length;while(a<b){const m=(a+b)>>1;if(ns[m].s<=lastT)a=m+1;else b=m}
-for(let i=a;i<ns.length&&ns[i].s<=t;i++){const o=ns[i];if(PF.on)pfNote(t,o,r);if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,k,o)}}}
-else for(let i=firstAfter(lastT);i<notes.length&&notes[i].s<=t;i++){const o=notes[i];if(PF.on)pfNote(t,o,r);if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,undefined,o)}lastT=t}}else lastT=t;
+if(!au.paused&&VS.cur==null){if(t<lastT-0.05||t-lastT>0.5)lastT=t;else{const r=au.playbackRate||1,LD=LAT.on?LAT.ms/1000*r:0;
+if(allParts){for(const k of Object.keys(parts)){const ns=(SH.playOn&&SH.list&&k===st.preset)?SH.list:parts[k];if(!ns||!ns.length||allSkip.has(k))continue;let a=0,b=ns.length;while(a<b){const m=(a+b)>>1;if(ns[m].s<=lastT+LD)a=m+1;else b=m}
+for(let i=a;i<ns.length&&ns[i].s<=t+LD;i++){const o=ns[i];if(PF.on)pfNote(t,o,r);if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,k,o)}}}
+else for(let i=firstAfter(lastT+LD);i<notes.length&&notes[i].s<=t+LD;i++){const o=notes[i];if(PF.on)pfNote(t,o,r);if(o.d)drumVoice(o.d,o.v);else voice(o.n,(o.e-o.s)/r,o.v,undefined,o)}lastT=t}}else lastT=t;
 $('time').textContent=fmt(t)+' / '+fmt(dur);if(document.activeElement!==$('seek'))$('seek').value=t;
 if(!W)return;
 g.setTransform(dpr,0,0,dpr,0,0);
