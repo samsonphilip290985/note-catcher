@@ -231,6 +231,8 @@ body:not(.devmode) .dev{display:none!important}
 <p class="hint">Play a song with this on. It measures how late each played note starts compared with where it should, and whether the phone was overloaded at that moment: slow screen frames, long busy spells of the processor, a delayed event loop, memory, and the audio engine's own load where the phone reports it.</p>
 <label class="chk"><input type="checkbox" id="pfOn"> Monitor while playing</label>
 <canvas id="pfCv" style="width:100%;height:190px;background:#111;border-radius:10px"></canvas>
+<p class="hint" style="margin:0">Sound signature, last 6 seconds: the original recording (top) and what the app played (bottom). Lines join each played attack to the original attack it matches: green on time, amber 30–60 ms off, red more.</p>
+<canvas id="pfWv" style="width:100%;height:170px;background:#111;border-radius:10px"></canvas>
 <pre id="pfTxt" style="white-space:pre-wrap;font:12px/1.45 ui-monospace,Menlo,monospace;margin:0"></pre>
 <div class="btns"><button class="btn" id="pfReset">Start again</button><button class="btn" id="pfCopy">Copy report</button></div>
 </section>
@@ -1663,7 +1665,10 @@ const z=await blobZip(fs);done();let data=z;try{if(dl)data=new Uint8Array(await 
 $('glines').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;gSel=b.dataset.g||null;applyPolish();stats();lastT=au.currentTime||0});
 $('vsnd').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='vDl'){vDownload();return}
 const on=b.dataset.m==='1';ensureCtx();if(on&&!await vSeparate()){vBar();return}VS.on=on;vRoute(true);vBar()});
-window.__vs={pf:()=>pfReport(),pfOn:()=>{$('pfOn').checked=true;pfStart()},chords:()=>chordTrack().map(c=>[+c.t.toFixed(2),c.name]),cur:()=>{const l=document.querySelector('#shCur');return l?[+l.getAttribute('x1'),+l.getAttribute('y1')]:null},sens:k=>({...sens[k]}),p7:()=>({on:!!(modelOut&&p7For===modelOut),busy:p7Busy,kind:kindAuto.piano}),tabTxt:()=>shTabText(),shLevel:v=>{$('shLevel').value=v;shRender()},shCount:()=>SH.data?SH.data.staves.map(S=>S.clef+':'+S.bars.flat().filter(e=>!e.rest).length):[],ed:()=>({edits:Object.fromEntries(Object.entries(EDITS).map(([k,v])=>[k,v.length])),sel:edSel?[edSel.n,edSel.s,edSel.e]:null,geo:GEO?{kbT:GEO.kbT,pps:GEO.pps,t:GEO.t,lo:GEO.lo,hi:GEO.hi}:null}),keyX:n=>GEO&&GEO.kx[n]?GEO.kx[n][0]+GEO.kx[n][1]/2:null,redec:k=>redecode(k),sh:()=>({on:SH.on,beats:SH.beats,auto:SH.meterAuto,chords:SH.data?SH.data.chords.map(c=>c.bar+':'+c.at+' '+c.name):[]}),shXml:()=>SH.data?shMusicXML(SH.data):'',shRe:()=>{SH.bpm=0;shRender()},lv(n,a,b){const bw=SR/N,b0=Math.round(440*2**((n-69)/12)/bw),r=[];for(let f=Math.round(a*FPS);f<Math.round(b*FPS);f+=4)r.push(+(spec[f*MAXB+b0]*1000).toFixed(1));return r},get VS(){return VS},gdrive(){const ns=parts.guitar||[];return ns.map(o=>({s:o.s,d:gDrive(o,ns)}))},g5k(a,b){if(!G5K)return null;const K=G5K,m=new Array(K.nk).fill(0);let c=0;for(let f=Math.floor(a*MFPS);f<Math.min(K.T,b*MFPS);f++){for(let q=0;q<K.nk;q++)m[q]+=K.kinds[f*K.nk+q];c++}return m.map(x=>+(x/Math.max(1,c)).toFixed(3))},vprints(){const ns=parts.voice||[];return ns.map(o=>({n:o.n,s:o.s,e:o.e,line:o.line,vp:voicePrint(o,ns)}))},polish(k){delete polCache[k];return polishedFor(k)},async fillReady(){await fillLoad();return !!FILL.W},fillDone:()=>FILL.res,joined:()=>JOINED,strs:()=>{const r=strSplit();return{ns:r.ns,np:r.np,split:r.split}},strList:()=>(parts.piano||[]).filter(o=>o.n).map(o=>[o.n,+o.s.toFixed(2),+((o.strE||o.e)-o.s).toFixed(2),o.str?1:0,+(o.strA||0).toFixed(2),+(o.strV||0).toFixed(2)]),recTone:()=>{const R=recTone();return{A:R.A,D:R.D,mix:R.mix,h:R.h}},keepOn:()=>KEEPON,strikes:k=>(parts[k]||[]).map(o=>[o.n,+o.s.toFixed(2),+fluxAt(o.s).toFixed(2),o.v0!=null?o.v0:o.v]),vels:k=>(parts[k]||[]).map(o=>[o.n,o.v,o.v0]),attackDbg:k=>{const P=parts[k]||[];return P.map(o=>{const f0=440*2**((o.n-69)/12),bw=SR/N,L=t=>{const f=Math.max(0,Math.min(frames-1,Math.round(t*FPS)));return lvlAt(b=>spec[f*MAXB+b],bw,f0)};return[o.n,+o.s.toFixed(2),o.v,o.v0,+(L(o.s+0.08)/(L(o.s-0.1)+1e-9)).toFixed(2)]})},dynDbg:k=>{const key=kindFor(k),P=parts[k]||[];return{key,loaded:!!SP.buf[key],rows:P.slice(0,14).map(o=>[o.n,+o.s.toFixed(2),o.v,o.v0,+((origLvl(o)||0)*1e3).toFixed(3),+((sampLvl(key,o.n)||0)*1e3).toFixed(3)])}},setPart(k,ns){parts[k]=ns},info2:k=>polInfo[k],tempo:()=>shTempo(),vNames,vSeparate,sepEnsure,sepAllKeys,info:()=>({n:(parts.voice||[]).length,lines:vCount,names:vNames(),bar:!$('vsnd').hidden,cur:VS.cur,muted:au.muted,txt:$('vsTxt').textContent}),setVoice(ns,c){parts.voice=ns;vCount=c;if(st.preset==='voice'){notes=ns;applyPolish()}}};
+window.__vs={pfDelay:ms=>{PF_TEST_DELAY=ms},_pf:()=>({PF,ctx,master}),pfCal:async()=>{ensureCtx();if(!PF.on)pfStart();await new Promise(r=>setTimeout(r,800));const out=[];
+ for(let k=0;k<5;k++){const T=ctx.currentTime+0.3;const o=ctx.createOscillator(),g=ctx.createGain();g.gain.setValueAtTime(0,0);g.gain.setValueAtTime(1,T);g.gain.setValueAtTime(0,T+0.05);o.frequency.value=1000;o.connect(g).connect(master);o.start();o.stop(T+0.1);
+  await new Promise(r=>setTimeout(r,700));pfCalib();const S=PF.syn.filter(x=>x[0]+PF_TAP_SHIFT>T-0.4&&x[0]+PF_TAP_SHIFT<T+0.4);let first=null;for(const[t,p] of S)if(p>1e-3){first=t+PF_TAP_SHIFT;break}out.push(first==null?null:Math.round((first-T)*1000))}
+ return{sr:ctx.sampleRate,shifts:out,cal:Math.round(PF_TAP_SHIFT*1000),checks:PF.cal.length}},pfSig:()=>{const S=pfSig(20);return S?{lag:S.lag,conf:+S.conf.toFixed(2),n:S.pairs.length,shifts:S.pairs.map(p=>p[2]).slice(0,40)}:null},pf:()=>pfReport(),pfOn:()=>{$('pfOn').checked=true;pfStart()},chords:()=>chordTrack().map(c=>[+c.t.toFixed(2),c.name]),cur:()=>{const l=document.querySelector('#shCur');return l?[+l.getAttribute('x1'),+l.getAttribute('y1')]:null},sens:k=>({...sens[k]}),p7:()=>({on:!!(modelOut&&p7For===modelOut),busy:p7Busy,kind:kindAuto.piano}),tabTxt:()=>shTabText(),shLevel:v=>{$('shLevel').value=v;shRender()},shCount:()=>SH.data?SH.data.staves.map(S=>S.clef+':'+S.bars.flat().filter(e=>!e.rest).length):[],ed:()=>({edits:Object.fromEntries(Object.entries(EDITS).map(([k,v])=>[k,v.length])),sel:edSel?[edSel.n,edSel.s,edSel.e]:null,geo:GEO?{kbT:GEO.kbT,pps:GEO.pps,t:GEO.t,lo:GEO.lo,hi:GEO.hi}:null}),keyX:n=>GEO&&GEO.kx[n]?GEO.kx[n][0]+GEO.kx[n][1]/2:null,redec:k=>redecode(k),sh:()=>({on:SH.on,beats:SH.beats,auto:SH.meterAuto,chords:SH.data?SH.data.chords.map(c=>c.bar+':'+c.at+' '+c.name):[]}),shXml:()=>SH.data?shMusicXML(SH.data):'',shRe:()=>{SH.bpm=0;shRender()},lv(n,a,b){const bw=SR/N,b0=Math.round(440*2**((n-69)/12)/bw),r=[];for(let f=Math.round(a*FPS);f<Math.round(b*FPS);f+=4)r.push(+(spec[f*MAXB+b0]*1000).toFixed(1));return r},get VS(){return VS},gdrive(){const ns=parts.guitar||[];return ns.map(o=>({s:o.s,d:gDrive(o,ns)}))},g5k(a,b){if(!G5K)return null;const K=G5K,m=new Array(K.nk).fill(0);let c=0;for(let f=Math.floor(a*MFPS);f<Math.min(K.T,b*MFPS);f++){for(let q=0;q<K.nk;q++)m[q]+=K.kinds[f*K.nk+q];c++}return m.map(x=>+(x/Math.max(1,c)).toFixed(3))},vprints(){const ns=parts.voice||[];return ns.map(o=>({n:o.n,s:o.s,e:o.e,line:o.line,vp:voicePrint(o,ns)}))},polish(k){delete polCache[k];return polishedFor(k)},async fillReady(){await fillLoad();return !!FILL.W},fillDone:()=>FILL.res,joined:()=>JOINED,strs:()=>{const r=strSplit();return{ns:r.ns,np:r.np,split:r.split}},strList:()=>(parts.piano||[]).filter(o=>o.n).map(o=>[o.n,+o.s.toFixed(2),+((o.strE||o.e)-o.s).toFixed(2),o.str?1:0,+(o.strA||0).toFixed(2),+(o.strV||0).toFixed(2)]),recTone:()=>{const R=recTone();return{A:R.A,D:R.D,mix:R.mix,h:R.h}},keepOn:()=>KEEPON,strikes:k=>(parts[k]||[]).map(o=>[o.n,+o.s.toFixed(2),+fluxAt(o.s).toFixed(2),o.v0!=null?o.v0:o.v]),vels:k=>(parts[k]||[]).map(o=>[o.n,o.v,o.v0]),attackDbg:k=>{const P=parts[k]||[];return P.map(o=>{const f0=440*2**((o.n-69)/12),bw=SR/N,L=t=>{const f=Math.max(0,Math.min(frames-1,Math.round(t*FPS)));return lvlAt(b=>spec[f*MAXB+b],bw,f0)};return[o.n,+o.s.toFixed(2),o.v,o.v0,+(L(o.s+0.08)/(L(o.s-0.1)+1e-9)).toFixed(2)]})},dynDbg:k=>{const key=kindFor(k),P=parts[k]||[];return{key,loaded:!!SP.buf[key],rows:P.slice(0,14).map(o=>[o.n,+o.s.toFixed(2),o.v,o.v0,+((origLvl(o)||0)*1e3).toFixed(3),+((sampLvl(key,o.n)||0)*1e3).toFixed(3)])}},setPart(k,ns){parts[k]=ns},info2:k=>polInfo[k],tempo:()=>shTempo(),vNames,vSeparate,sepEnsure,sepAllKeys,info:()=>({n:(parts.voice||[]).length,lines:vCount,names:vNames(),bar:!$('vsnd').hidden,cur:VS.cur,muted:au.muted,txt:$('vsTxt').textContent}),setVoice(ns,c){parts.voice=ns;vCount=c;if(st.preset==='voice'){notes=ns;applyPolish()}}};
 function voiceDup(t0,L){const v=(parts.voice||[]).filter(o=>o.s>=t0&&o.s<t0+L);if(!v.length)return 1;const o=[];for(const k of mParts)if(k!=='drums')for(const n of parts[k]||[])if(n.s>=t0-0.1&&n.s<t0+L+0.1)o.push(n);
 let d=0;for(const n of v)if(o.some(m=>Math.abs(m.s-n.s)<0.06&&(m.n-n.n)%12===0))d++;return d/v.length}
 window.nc={_parts:()=>parts,render:ncRenderParts,state:ncState,set:ncSet,notes:ncNotes,ready:()=>$('ov').hidden&&!!modelOut};
@@ -1745,7 +1750,10 @@ function recVoice(n,d,vel,o){const R=recTone(),t=ctx.currentTime+TAT,f=440*2**((
  // fade while held at the recording's own rate, then let go
  g.gain.setTargetAtTime(a*0.05,t+R.A,Math.max(0.15,-8.7/R.D));g.gain.setTargetAtTime(0,end,rel/3);
  os.connect(lp);os2.connect(lp);lp.connect(g).connect(master);os.start(t);os2.start(t);os.stop(end+rel*2);os2.stop(end+rel*2)}
-function voice(n,d,vel,kk,o){kk=kk||st.preset;
+let PF_TEST_DELAY=0;
+function voice(n,d,vel,kk,o){if(PF_TEST_DELAY>0){const a=[n,d,vel,kk,o];PF_TEST_DELAY_T=setTimeout(()=>voice0(...a),PF_TEST_DELAY);return}return voice0(n,d,vel,kk,o)}
+let PF_TEST_DELAY_T=0;
+function voice0(n,d,vel,kk,o){kk=kk||st.preset;
 if(!ctx||+$('syn').value<=0)return;
 if(kk==='piano'&&strMode()&&o){strSplit();if(o.str){strVoice(n,d*Math.max(1,(o.strE-o.s)/Math.max(0.05,o.e-o.s)),vel,o);return}const key=kindFor('piano');if(key!=null){if(playSample(key,n,d,vel,'piano'))return;spLoad(key)}}
 if(kk==='piano'&&(kindSel.piano==='rec'||(o&&o.held))){recVoice(n,d,vel,o);return}
@@ -1803,17 +1811,68 @@ function chordTrack(){const key=Object.keys(parts).map(k=>k+(parts[k]||[]).lengt
 // ---------------- timing and load monitor (developer) ----------------
 // A web page can't read the processor percentage, so this measures what overload does: late notes, slow frames,
 // long busy spells (the browser's own 'long task' reports), event-loop delay, memory, and the audio engine's load where offered.
-const PF={on:false,t0:0,notes:[],frames:[],long:[],lag:[],clock:[],audio:[],heap:[],lastFrame:0,lastClock:-1,lastClockAt:0,obs:null,lagT:null,rc:null};
+const PF={on:false,t0:0,notes:[],frames:[],long:[],lag:[],clock:[],audio:[],heap:[],syn:[],map:[],tap:null,hf:[],blips:[],cal:[],lastFrame:0,lastClock:-1,lastClockAt:0,obs:null,lagT:null,rc:null};
 const pfNow=()=>performance.now();
 function pfNote(t,o,r){if(au.paused)return;PF.notes.push([pfNow(),Math.max(0,(t-o.s)/(r||1))*1000])}
-function pfFrame(){const n=pfNow();if(PF.lastFrame&&!au.paused)PF.frames.push([n,n-PF.lastFrame]);PF.lastFrame=n;
+function pfFrame(){const n=pfNow();if(ctx&&!au.paused){PF.map.push([ctx.currentTime,au.currentTime,au.playbackRate||1]);if(PF.map.length>4000)PF.map.splice(0,1000)}if(PF.lastFrame&&!au.paused)PF.frames.push([n,n-PF.lastFrame]);PF.lastFrame=n;
  const c=au.currentTime;if(c!==PF.lastClock){if(PF.lastClock>=0&&!au.paused)PF.clock.push([n,n-PF.lastClockAt]);PF.lastClock=c;PF.lastClockAt=n}}
-function pfStart(){PF.on=true;PF.t0=pfNow();for(const k of['notes','frames','long','lag','clock','audio','heap'])PF[k]=[];
+function pfStart(){PF.on=true;PF.t0=pfNow();for(const k of['notes','frames','long','lag','clock','audio','heap','syn','map','hf','blips','cal'])PF[k]=[];pfTap();
  try{PF.obs=new PerformanceObserver(l=>{for(const e of l.getEntries())PF.long.push([e.startTime,e.duration])});PF.obs.observe({type:'longtask',buffered:false})}catch(e){PF.obs=null}
  let exp=pfNow()+100;PF.lagT=setInterval(()=>{const n=pfNow();PF.lag.push([n,Math.max(0,n-exp)]);exp=n+100;if(performance.memory)PF.heap.push([n,performance.memory.usedJSHeapSize/1048576])},100);
  try{if(ctx&&ctx.renderCapacity&&!PF.rc){PF.rc=ctx.renderCapacity;PF.rc.addEventListener('update',e=>{PF.audio.push([pfNow(),e.averageLoad*100,e.peakLoad*100,e.underrunRatio*100])});PF.rc.start({updateInterval:1})}}catch(e){}
  pfLoop()}
+// what the app plays, recorded from its own output (loudness every 10 ms, stamped with the audio clock)
+function pfTap(){ensureCtx();if(!ctx||!master||PF.tap)return;try{const sp=ctx.createScriptProcessor(2048,1,1),z=ctx.createGain();z.gain.value=0;master.connect(sp);sp.connect(z).connect(ctx.destination);
+ sp.onaudioprocess=e=>{if(!PF.on)return;const d=e.inputBuffer.getChannelData(0),sr=ctx.sampleRate,hop=Math.round(sr/100),T0=e.playbackTime-d.length/sr;
+  const w=2*Math.PI*PF_BLIP/sr,cw=2*Math.cos(w);
+  for(let i=0;i+hop<=d.length;i+=hop){let p=0,s1=0,s2=0;for(let j=i;j<i+hop;j++){const v=d[j],q=v-(j?d[j-1]:(PF.lastS||0));p+=q*q;const s0=v+cw*s1-s2;s2=s1;s1=s0}
+   PF.syn.push([T0+i/sr,p/hop]);PF.lastS=d[d.length-1];PF.hf.push([T0+i/sr,(s1*s1+s2*s2-cw*s1*s2)/(hop*hop)])}
+  if(PF.syn.length>9000)PF.syn.splice(0,3000);if(PF.hf.length>3000)PF.hf.splice(0,1500)};PF.tap=sp;pfBlip()}catch(e){}}
+// self-calibration: a very quiet, very high (18.5 kHz) blip at a known moment every 4 s; where it shows up in the recording
+// tells how the recorder's time stamps relate to the audio clock on this phone
+const PF_BLIP=18500;let PF_TAP_SHIFT=0;
+function pfBlip(){if(!PF.on||!ctx)return;try{const T=ctx.currentTime+0.25,o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=PF_BLIP;
+ g.gain.setValueAtTime(0,0);g.gain.setValueAtTime(0,T);g.gain.linearRampToValueAtTime(0.02,T+0.004);g.gain.setValueAtTime(0.02,T+0.03);g.gain.linearRampToValueAtTime(0,T+0.034);
+ o.connect(g).connect(master);o.start(T-0.01);o.stop(T+0.05);PF.blips.push(T);(PF.blog=PF.blog||[]).push(T)}catch(e){}setTimeout(pfBlip,4000)}
+function pfCalib(){const H=PF.hf;if(H.length<50)return;
+ for(const T of PF.blips.slice()){if(H[H.length-1][0]<T+0.6)continue;PF.blips.splice(PF.blips.indexOf(T),1);
+  const W=H.filter(x=>x[0]>T-0.6&&x[0]<T+0.6);if(W.length<40)continue;const loc=pfQ(W.map(x=>x[1]),0.5);
+  // the blip: an 18.5 kHz burst about 30 ms long, far above what the music has up there
+  let k=-1;for(let i=0;i<W.length-2;i++)if(W[i][1]>2e-6&&W[i][1]>loc*40&&W[i+1][1]>loc*40){k=i;break}if(k<0)continue;
+  const pk=Math.max(W[k][1],W[k+1][1],W[k+2]?W[k+2][1]:0);
+  // part-covered first frame: estimate where inside it the blip began
+  const frac=Math.min(1,Math.sqrt(W[k][1]/pk));const f=W[k][0]+0.01*(1-frac);
+  // a second burst within 60 ms means the music fooled it
+  let n=0;for(const x of W)if(x[1]>loc*40&&Math.abs(x[0]-f)>0.06)n++;if(n>1)continue;
+  PF.cal.push(T-f);if(PF.cal.length>9)PF.cal.shift();PF_TAP_SHIFT=pfQ(PF.cal,0.5)}}
+// song time of an audio-clock moment, from the pairs noted every frame
+function pfMedia(T){const M=PF.map;if(M.length<2)return null;let lo=0,hi=M.length-1;while(hi-lo>1){const m=(lo+hi)>>1;if(M[m][0]<=T)lo=m;else hi=m}const a=Math.abs(M[lo][0]-T)<Math.abs(M[hi][0]-T)?M[lo]:M[hi];if(Math.abs(a[0]-T)>0.5)return null;return a[1]+(T-a[0])*a[2]}
+// onset strength (rise in loudness) at 100 frames a second
+function pfOnset(P){let mx=0;for(const v of P)mx=Math.max(mx,v);const fl=mx*1e-3+1e-9,o=new Float32Array(P.length);for(let i=1;i<P.length;i++){let pm=0;for(let j=Math.max(0,i-6);j<i;j++)pm=Math.max(pm,P[j]);o[i]=Math.max(0,Math.log(P[i]+fl)-Math.log(pm+fl))}return o}
+function pfPeaks(o,k){let m=0,s2=0;for(const v of o){m+=v;s2+=v*v}m/=o.length||1;const sd=Math.sqrt(Math.max(0,s2/(o.length||1)-m*m)),th=Math.max(1.1,m+k*sd),out=[];
+ for(let i=2;i<o.length-2;i++){if(o[i]<=th)continue;let mx=true;for(let j=Math.max(0,i-8);j<=Math.min(o.length-1,i+8);j++)if(o[j]>o[i]||(o[j]===o[i]&&j<i)){mx=false;break}if(mx)out.push(i)}return out}
+// the played sound and the original, side by side on the song clock, for the last `sec` seconds
+function pfSig(sec){const x=lastX16;if(!x||!PF.syn.length)return null;pfCalib();if(!PF.cal.length)return null;const pts=[];for(const[T,p]of PF.syn){const m=pfMedia(T+PF_TAP_SHIFT);if(m!=null)pts.push([m,p])}if(pts.length<100)return null;
+ const end=pts[pts.length-1][0],start=end-sec,n=Math.round(sec*100),syn=new Float32Array(n),org=new Float32Array(n);
+ for(const[m,p]of pts){const i=Math.round((m-start)*100);if(i>=0&&i<n)syn[i]=Math.max(syn[i],p)}
+ for(let i=0;i<n;i++){const a=Math.round((start+i/100)*16000);if(a<0||a+160>x.length)continue;let p=0;for(let j=Math.max(1,a);j<a+160;j++){const q=x[j]-x[j-1];p+=q*q}org[i]=p/160}
+ const os=pfOnset(syn),oo=pfOnset(org);
+ // overall shift: the delay that best lines the two attack patterns up (±300 ms)
+ let best=0,bv=-1,b0=0;const L=30;for(let l=-L;l<=L;l++){let v=0;for(let i=L;i<n-L;i++)v+=os[i]*oo[i-l];if(l===0)b0=v;if(v>bv){bv=v;best=l}}
+ let na=0,nb=0;for(let i=0;i<n;i++){na+=os[i]*os[i];nb+=oo[i]*oo[i]}const conf=bv/Math.sqrt(na*nb+1e-12);
+ // each played attack against the nearest original attack
+ const ps=pfPeaks(os,2),po=pfPeaks(oo,1),pairs=[];for(const i of ps){let bj=null;for(const j of po)if(Math.abs(j-i)<=25&&(bj==null||Math.abs(j-i)<Math.abs(bj-i)))bj=j;if(bj!=null)pairs.push([i,bj,(i-bj)*10])}
+ return{start,n,syn,org,lag:best*10,conf,pairs,unmatched:ps.length-pairs.length}}
+function pfWave(){const cv=$('pfWv');if(!cv||!cv.offsetParent)return;const W=cv.clientWidth,H=cv.clientHeight,d=devicePixelRatio||1;if(cv.width!==W*d){cv.width=W*d;cv.height=H*d}
+ const c=cv.getContext('2d');c.setTransform(d,0,0,d,0,0);c.clearRect(0,0,W,H);const S=pfSig(6);c.font='11px system-ui';c.fillStyle='rgba(255,255,255,0.7)';
+ if(!S){c.fillText('Play the song to see the sound signature',8,16);return}
+ const mid=H/2,draw=(a,top,col)=>{let mx=1e-9;for(const v of a)mx=Math.max(mx,Math.sqrt(v));c.fillStyle=col;for(let i=0;i<a.length;i++){const h=Math.sqrt(a[i])/mx*(mid-14);const x=i/a.length*W;if(top)c.fillRect(x,mid-4-h,Math.max(1,W/a.length),h);else c.fillRect(x,mid+4,Math.max(1,W/a.length),h)}};
+ draw(S.org,true,'rgba(230,230,240,0.75)');draw(S.syn,false,'rgba(255,138,92,0.9)');
+ for(const[i,j,ms]of S.pairs){const a=Math.abs(ms);c.strokeStyle=a<=30?'#3ddc84':a<=60?'#ffd166':'#ff5c5c';c.lineWidth=1.5;c.beginPath();c.moveTo(j/S.n*W,mid-4);c.lineTo(i/S.n*W,mid+4);c.stroke()}
+ c.fillStyle='rgba(255,255,255,0.75)';c.fillText('Original',6,12);c.fillText('Played',6,H-6)}
 function pfStop(){PF.on=false;if(PF.obs)PF.obs.disconnect();clearInterval(PF.lagT);try{if(PF.rc)PF.rc.stop();PF.rc=null}catch(e){}}
+function pfSigText(){const S=pfSig(20);if(!S)return'Played sound vs original: '+(PF.tap?'calibrating, play for a few seconds':'not available on this phone');const sh=S.pairs.map(p=>p[2]),abs=sh.map(Math.abs);if(S.pairs.length<6)return`Played sound vs original: only ${S.pairs.length} clear key strikes matched in the last 20 s (soft or swelling sounds have few), too few to measure the shift`;
+ return `Recorder calibrated (${PF.cal.length} checks). Played sound vs original (last 20 s): best overall shift ${S.lag>0?'+':''}${S.lag} ms (match ${(S.conf*100).toFixed(0)}%); attacks matched ${S.pairs.length}: typical ${pfQ(sh,0.5)>0?'+':''}${pfQ(sh,0.5).toFixed(0)} ms, 80% within ±${pfQ(abs,0.8).toFixed(0)} ms, ${abs.filter(v=>v>60).length} more than 60 ms off (+ = played later)`}
 const pfQ=(a,q)=>{if(!a.length)return 0;const b=a.slice().sort((x,y)=>x-y);return b[Math.min(b.length-1,Math.floor(q*(b.length-1)))]};
 function pfReport(){const W=30000,n=pfNow(),rec=a=>a.filter(x=>n-x[0]<W);const N=rec(PF.notes),F=rec(PF.frames),L=rec(PF.long),G=rec(PF.lag),C=rec(PF.clock),A=rec(PF.audio),Hh=rec(PF.heap);
  const late=N.map(x=>x[1]),busy=[...L.map(x=>[x[0],x[0]+x[1]]),...F.filter(x=>x[1]>50).map(x=>[x[0]-x[1],x[0]]),...G.filter(x=>x[1]>50).map(x=>[x[0]-x[1],x[0]])];
@@ -1826,14 +1885,17 @@ function pfReport(){const W=30000,n=pfNow(),rec=a=>a.filter(x=>n-x[0]<W);const N
  `Song clock updates every ${pfQ(C.map(x=>x[1]),0.5).toFixed(0)} ms (worst ${pfQ(C.map(x=>x[1]),1).toFixed(0)} ms)`,
  A.length?`Audio engine load: average ${pfQ(A.map(x=>x[1]),0.5).toFixed(0)}%, peak ${pfQ(A.map(x=>x[2]),1).toFixed(0)}%, dropouts ${pfQ(A.map(x=>x[3]),1).toFixed(1)}%`:'Audio engine load: not reported by this browser',
  Hh.length?`Memory in use: ${Hh[Hh.length-1][1].toFixed(0)} MB (limit ${(performance.memory.jsHeapSizeLimit/1048576).toFixed(0)} MB)`:'Memory: not reported by this browser'+(navigator.deviceMemory?` (phone has about ${navigator.deviceMemory} GB)`:''),
+ pfSigText(),
  `Processor cores: ${navigator.hardwareConcurrency||'?'} · audio output delay ${ctx?((ctx.baseLatency||0)*1000+(ctx.outputLatency||0)*1000).toFixed(0):'?'} ms`,''];
  let v;if(N.length<10)v='Play for a while to get a verdict.';
- else if(!bad.length)v='Verdict: notes land on time (none later than 40 ms). Timing problems you hear are not from overload: look at where the notes were found.';
+ else if(!bad.length){const S=pfSig(20),sh=S&&S.pairs.length>=6?pfQ(S.pairs.map(p=>p[2]),0.5):null;
+  v=sh!=null&&Math.abs(sh)>40?`Verdict: the app starts notes on time, but the sound it plays sits ${Math.abs(sh).toFixed(0)} ms ${sh>0?'behind':'ahead of'} the original. Not overload: the note starts were found ${sh>0?'late':'early'}, or the chosen sound has a ${sh>0?'slow':'early'} attack.`
+   :'Verdict: notes land on time (none later than 40 ms)'+(sh!=null?' and the played sound lines up with the original':'')+'. Timing problems you hear are not from overload: look at where the notes were found.'}
  else if(badBusy/bad.length>=0.6)v=`Verdict: overload. ${badBusy} of ${bad.length} late notes came during a busy spell or slow frame.`;
  else if(pfQ(C.map(x=>x[1]),0.5)>40)v=`Verdict: the song clock moves in steps of about ${pfQ(C.map(x=>x[1]),0.5).toFixed(0)} ms, so notes start in steps too. Not overload.`;
  else v=`Verdict: mostly not overload. Only ${badBusy} of ${bad.length} late notes came during a busy spell.`;
  out.push(v);return out.join('\n')}
-function pfDraw(){const cv=$('pfCv');if(!cv||!cv.offsetParent)return;const W=cv.clientWidth,H=cv.clientHeight,d=devicePixelRatio||1;if(cv.width!==W*d){cv.width=W*d;cv.height=H*d}
+function pfDraw(){pfWave();const cv=$('pfCv');if(!cv||!cv.offsetParent)return;const W=cv.clientWidth,H=cv.clientHeight,d=devicePixelRatio||1;if(cv.width!==W*d){cv.width=W*d;cv.height=H*d}
  const c=cv.getContext('2d');c.setTransform(d,0,0,d,0,0);c.clearRect(0,0,W,H);const n=pfNow(),span=30000,X=t=>W-(n-t)/span*W;
  const lanes=[['Note lateness (ms)',PF.notes,200,'#ff8a5c'],['Frame time (ms)',PF.frames,120,'#5cb8ff'],['Busy spells (ms)',PF.long,200,'#ffd166'],['Audio load (%)',PF.audio,100,'#7ee081']],lh=H/lanes.length;
  c.font='11px system-ui';lanes.forEach(([lab,data,mx,col],i)=>{const y0=i*lh;c.fillStyle='rgba(255,255,255,0.06)';c.fillRect(0,y0+lh-1,W,1);c.fillStyle=col;
