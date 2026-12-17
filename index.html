@@ -1219,7 +1219,7 @@ $('snd').addEventListener('change',()=>setTimeout(strTxt,0));
 const MAN5={"offsets":[0,232,464,896,944,21680,21728,63200,63296,2164544,2164928,2607296,2607680,3050048,3050432,3492800,3493184,3935552,3935936,4378304,4378688,4821056,4821440,4959680,4960040,5219112,5219464,5228680],"dilations":[1,2,4,8,1,2],"total":5228704,"kinds":21,"kinds_pad":24},MODEL5_URL='nc_model_weights_v6_#.json',MODEL5_PARTS=4,MODEL5_BYTES=13943376;
 let MW5=null,g5For=null,g5Busy=false,lastX16=null;
 // piano notes from the round-7 model (trained on four times as much real piano); the guitar keeps round 6
-let MODEL7_URL='nc_model_weights_v8_#.json';let P8_TH=0.4;let MW7=null,p7For=null,p7Busy=false;
+let MODEL7_URL='nc_model_weights_v8_#.json';let P8_TH=0.5;let MW7=null,p7For=null,p7Busy=false;
 // Each guitar note gets its own sound: acoustic, clean electric, crunch (lightly driven) or distorted, from what the
 // guitar model hears at that moment (smoothed over the notes around it, so a part doesn't flicker between sounds).
 let G5K=null,gSel=null;const GT_LABEL={ac:'Acoustic',clean:'Clean electric',crunch:'Crunch electric',dist:'Distorted electric'},GT_ORD=['ac','clean','crunch','dist'];
