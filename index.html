@@ -24,6 +24,7 @@ button{cursor:pointer}
 .wrap{max-width:1240px;margin:0 auto;padding:0 16px}
 input[type=range]{accent-color:var(--acc);height:44px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.ytHelp{margin:8px 0}.ytHelp summary{cursor:pointer;font-weight:600}.ytHelp code{font-size:.85em;word-break:break-all}.ytHelp ol{padding-left:20px;margin:6px 0}
 #tuLog{margin:.5em 0 0;padding-left:1.2em;font-size:.85em;line-height:1.45;max-height:22em;overflow:auto}#tuLog li{margin:.25em 0}#tuLog .head{list-style:none;margin-left:-1.2em;font-weight:600;margin-top:.8em}#tuLog .good{color:#2e7d4f}#tuLog .bad{color:#b3261e}
 </style>
 </head>
@@ -140,6 +141,12 @@ body:not(.devmode) .dev{display:none!important}
 <p id="fname">Now showing: a demo tune made in your browser.</p>
 <button class="btn main" id="rec">Record with microphone</button>
 <p id="recTxt">Play the song out loud near your phone, tap Record, then tap Stop. Up to 8 minutes is analysed.</p>
+<details class="ytHelp"><summary>Get the audio from a YouTube video (Mac helper)</summary>
+<p>For your own videos, or ones you have permission to use. On a Mac:</p>
+<ol><li><a href="youtube_audio.py" download="youtube_audio.py">Download youtube_audio.py</a> (it goes to Downloads).</li>
+<li>Once, in Terminal: <code>brew install yt-dlp ffmpeg deno</code></li>
+<li>Each time: <code>python3 ~/Downloads/youtube_audio.py</code> and paste the link. Add <code>--wav</code> for WAV, or <code>--start 0:30 --end 1:45</code> for just a part.</li>
+<li>The file lands in Downloads/YouTube Audio. Choose it above.</li></ol></details>
 <button class="btn" id="demo">Reload the demo</button>
 </section>
 
