@@ -2188,7 +2188,7 @@ TK.want=true;try{TK.want=localStorage.getItem('ncTK')!=='0'}catch(e){}
 const TK_BASE='https://huggingface.co/TuesdayCrowd/transkun-onnx/resolve/main/',TK_ORT='https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
 const TK_FS=44100,TK_HOP=1024,TK_WIN=4096,TK_NM=229,TK_NC=6,TK_SYM=[-64,-67];for(let p=21;p<=108;p++)TK_SYM.push(p);
 function tkMon(){const e=$('tkMon');if(!e)return;const P=TK.prof,L=[];
- L.push('Mode: '+(TK.ep==='webgpu'?'fast (graphics chip)':TK.ep==='wasm'?'safe (processor)':'not started')+(TK.lim?' | graphics memory limit '+Math.round(TK.lim/1e6)+' MB (fast mode needs about 180 MB)':''));
+ L.push('Mode: '+(TK.ep==='webgpu'?'fast (graphics chip)':TK.ep==='wasm'?'safe (processor)':'not started')+(TK.lim?' | graphics memory limit '+Math.round(TK.lim/1e6)+' MB (fast mode needs about '+(TK.file==='full'?180:100)+' MB)':''));
  if(P.nSeg){const n=P.segs.length,avg=i=>n?P.segs.reduce((a,b)=>a+b[i],0)/n:0,tot=avg(0)+avg(1)+avg(2)+avg(3),el=((P.t1&&!TK.busy?P.t1:performance.now())-P.t0)/1000;
   L.push('Song: '+P.audio.toFixed(0)+' s of audio in '+P.nSeg+' sections | done '+P.done+'/'+P.nSeg+(TK.busy?'':' (finished)'));
   if(n)L.push('Per section: '+Math.round(tot)+' ms = sound analysis '+Math.round(avg(0))+' + model '+Math.round(avg(1))+' + note decoding '+Math.round(avg(2))+' + note details '+Math.round(avg(3)));
@@ -2208,7 +2208,10 @@ async function tkFetch(name,label){let c=null;try{c=await caches.open('nc-transk
  const buf=new Uint8Array(got);let o=0;for(const p of parts){buf.set(p,o);o+=p.length}
  if(c){try{await c.put(url,new Response(buf.slice(0)))}catch(e){}}return buf.buffer}
 // the half-size model (same accuracy in testing, 26 MB) comes from this app's own site in parts; the full one from Hugging Face if that fails
-const TK16={name:'transkun-fp16.onnx',parts:7,base:'https://samsonphilip290985.github.io/note-catcher/tk/',sizes:[3780000,3780000,3780000,3780000,3780000,3780000,3227685]};
+// 16-bit model with 16-bit outputs: its largest result is half the size, so phones with less graphics memory can use fast mode
+const TK16={name:'transkun-fp16o.onnx',parts:7,base:'https://samsonphilip290985.github.io/note-catcher/tk/',sizes:[3780000,3780000,3780000,3780000,3780000,3780000,3227685],old:['transkun-fp16.onnx']};
+const TKH=(()=>{let t=null;return()=>{if(t)return t;t=new Float32Array(65536);for(let h=0;h<65536;h++){const sg=h&0x8000?-1:1,e=(h>>10)&31,m=h&1023;t[h]=e===0?sg*m*5.960464477539063e-8:e===31?(m?NaN:sg*Infinity):sg*Math.pow(2,e-15)*(1+m/1024)}return t}})();
+const tkF32=d=>{if(d instanceof Float32Array)return d;const o=new Float32Array(d.length);if(d instanceof Uint16Array){const t=TKH();for(let i=0;i<d.length;i++)o[i]=t[d[i]]}else for(let i=0;i<d.length;i++)o[i]=d[i];return o};
 const tkPartUrl=i=>TK16.base+TK16.name+'.part'+i;
 async function tkCount(c){let n=0;for(let i=0;i<TK16.parts;i++)if(await c.match(tkPartUrl(i)))n++;return n}
 // Chrome on Android (installed app): the download carries on with the screen off or the app closed, and shows in the notifications
@@ -2232,7 +2235,9 @@ async function tkModel(label){try{let c=null;try{c=await caches.open('nc-transku
  const bufs=[];let got=0;for(let i=0;i<TK16.parts;i++){let r=c&&await c.match(tkPartUrl(i));
   if(!r){r=await fetch(tkPartUrl(i));if(!r.ok)throw new Error('part '+i);if(c){try{await c.put(tkPartUrl(i),r.clone())}catch(e){}}}
   const b=new Uint8Array(await r.arrayBuffer());bufs.push(b);got+=b.length;tkSay(label+' '+Math.round((i+1)/TK16.parts*100)+'%',(i+1)/TK16.parts*0.15)}
- const buf=new Uint8Array(got);let o=0;for(let i=0;i<bufs.length;i++){buf.set(bufs[i],o);o+=bufs[i].length;bufs[i]=null}TK.file='half';return buf.buffer}
+ const buf=new Uint8Array(got);let o=0;for(let i=0;i<bufs.length;i++){buf.set(bufs[i],o);o+=bufs[i].length;bufs[i]=null}TK.file='half';
+ if(c){for(const nm of TK16.old){try{await c.delete(TK16.base+nm);for(let i=0;i<TK16.parts;i++)await c.delete(TK16.base+nm+'.part'+i)}catch(e){}}}   // the earlier copy is no longer needed
+ return buf.buffer}
  catch(e){TK.file='full';return tkFetch('transkun.onnx',label.replace('26 MB','57 MB'))}}
 // keep the screen on while the Training Model works (phones pause web apps when the screen goes off)
 let tkWL=null;async function tkWake(on){try{if(on){if(!tkWL&&navigator.wakeLock&&document.visibilityState==='visible'){tkWL=await navigator.wakeLock.request('screen');tkWL.addEventListener('release',()=>{tkWL=null})}}else if(tkWL){const w=tkWL;tkWL=null;await w.release()}}catch(e){}}
@@ -2248,7 +2253,7 @@ async function tkLoad(){if(TK.sess)return;
  const nb=TK_WIN/2+1,mel=[];for(let j=0;j<TK_NM;j++){let a=-1,b=-1;for(let f=0;f<nb;f++)if(fm[f*TK_NM+j]!==0){if(a<0)a=f;b=f}const w=new Float32Array(a<0?0:b-a+1);for(let f=a;f>=0&&f<=b;f++)w[f-a]=fm[f*TK_NM+j];mel.push([a,w])}TK.mel=mel;
  tkSay('Starting the Training Model…',0.15);
  const tryEP=async ep=>{TK.sess=await ort.InferenceSession.create(m,{executionProviders:[ep]});TK.heads=await ort.InferenceSession.create(h,{executionProviders:['wasm']});TK.ep=ep};
- TK.seg=16;if(navigator.gpu){try{const ad=await navigator.gpu.requestAdapter();const lim=ad?Math.min(ad.limits.maxStorageBufferBindingSize,ad.limits.maxBufferSize):0;TK.lim=lim;if(!ad)throw 0;if(lim<180e6)throw 0;await tryEP('webgpu')}catch(e){TK.sess=null}}if(!TK.sess)await tryEP('wasm')}
+ TK.seg=16;if(navigator.gpu){try{const ad=await navigator.gpu.requestAdapter();const lim=ad?Math.min(ad.limits.maxStorageBufferBindingSize,ad.limits.maxBufferSize):0;TK.lim=lim;if(!ad)throw 0;if(lim<(TK.file==='half'?100e6:180e6))throw 0;await tryEP('webgpu')}catch(e){TK.sess=null}}if(!TK.sess)await tryEP('wasm')}
 async function tkToWasm(){TK.sess=null;TK.seg=16;const m=await tkModel('Loading:');TK.sess=await ort.InferenceSession.create(m,{executionProviders:['wasm']});TK.ep='wasm'}
 // in-place radix-2 complex FFT, n = 4096
 const TKF=(()=>{const n=TK_WIN,rev=new Uint32Array(n),cs=new Float64Array(n/2),sn=new Float64Array(n/2);let b=0;while((1<<b)<n)b++;
@@ -2272,7 +2277,7 @@ function tkViterbi(S,T,K,k,start){const q=new Float64Array(T),ptr=new Int32Array
  const res=[];let j=start;while(j<T-1){const sel=ptr[j];if(sc(j,j)>0)res.push([j,j]);if(sel<0)j++;else{const i=sel+j+1;res.push([j,i]);j=i}}if(sc(T-1,T-1)>0)res.push([T-1,T-1]);return res}
 const tkCB=l=>Math.abs(l)<1e-3?0.5+l/12:1/(1-Math.exp(-l))-1/l;
 async function tkSegment(x,startPos,lastFrameIdx){const q0=performance.now();const F=tkFeatures(x),T=F.T;const q1=performance.now();
- const r=await TK.sess.run({featuresBatch:new ort.Tensor('float32',F.f,[1,T,TK_NM,TK_NC])});const S=r.S.data,ctx=r.ctx.data,K=TK_SYM.length,D=r.ctx.dims[2];let bad=0,mx=-1e30;for(let i=0;i<S.length;i+=97){const v=S[i];if(v!==v)bad++;else if(v>mx)mx=v}TK.stat={bad,mx:+mx.toFixed(2)};if(bad)throw new Error('bad-output');
+ const r=await TK.sess.run({featuresBatch:new ort.Tensor('float32',F.f,[1,T,TK_NM,TK_NC])});const S=tkF32(r.S.data),ctx=tkF32(r.ctx.data),K=TK_SYM.length,D=r.ctx.dims[2];let bad=0,mx=-1e30;for(let i=0;i<S.length;i+=97){const v=S[i];if(v!==v)bad++;else if(v>mx)mx=v}TK.stat={bad,mx:+mx.toFixed(2)};if(bad)throw new Error('bad-output');
  const q2=performance.now();const paths=[];let N=0;for(let k=0;k<K;k++){const p=tkViterbi(S,T,K,k,startPos[k]);paths.push(p);N+=p.length}const q3=performance.now();const prof=[q1-q0,q2-q1,q3-q2,0];TK.prof.segs.push(prof);
  const notes=[],lastP=new Array(K).fill(0);if(!N)return{notes,lastP};const q4=performance.now();
  const attr=new Float32Array(N*3*D);let n=0;for(let k=0;k<K;k++)for(const[b,e]of paths[k]){const A=(k*T+b)*D,B=(k*T+e)*D,o=n*3*D;for(let d=0;d<D;d++){const a=ctx[A+d],bb=ctx[B+d];attr[o+d]=a;attr[o+D+d]=bb;attr[o+2*D+d]=a*bb}n++}
