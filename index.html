@@ -42,6 +42,7 @@ input[type=range]{accent-color:var(--acc);height:44px}
 .edGrid{display:grid!important;grid-template-columns:repeat(4,1fr);gap:6px}.edGrid .btn{min-height:48px;margin:0;font-size:14px;padding:4px 2px;white-space:nowrap}
 #ov{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;background:rgba(30,6,14,.72)}
 #ov[hidden]{display:none}
+#tkBar{position:absolute;left:10px;right:10px;top:10px;padding:8px 12px;border-radius:10px;background:rgba(30,6,14,.82);font-size:13px;pointer-events:none;z-index:2}#tkBar[hidden]{display:none}#tkBar .bar{width:auto;margin-top:6px}
 #ov p{margin:0 0 12px;font-weight:500}
 .bar{width:min(320px,80vw);height:8px;border-radius:4px;background:rgba(255,255,255,.15);overflow:hidden;margin:0 auto}
 .bar i{display:block;height:100%;width:0;background:var(--rh)}
@@ -68,6 +69,7 @@ input[type=range]{accent-color:var(--acc);height:44px}
 <nav class="views" id="vsnd" aria-label="What to hear for the voice" hidden><button type="button" data-m="0" aria-pressed="true">Hear: found notes</button><button type="button" data-m="1" aria-pressed="false">Hear: original voice</button><button type="button" id="vDl" hidden>Download separated tracks</button><span id="vsTxt" style="align-self:center;color:#e6cfd6;font-size:13px;flex:none"></span></nav>
 <section id="stage" aria-label="Falling notes on a piano keyboard">
 <canvas id="cv"></canvas>
+<div id="tkBar" hidden><span id="tkBarT"></span><div class="bar"><i id="tkBarI"></i></div></div>
 <div id="ov"><div><p id="ovTxt">Building the demo tune…</p><div class="bar"><i id="ovBar"></i></div></div></div>
 </section>
 <div class="tp">
@@ -165,8 +167,8 @@ body:not(.devmode) .dev{display:none!important}
 <label class="row"><span>Sensitivity in busy parts <em id="sensFV"></em></span><input id="sensF" type="range" min="-0.4" max="0.4" step="0.05" value="0.2"></label>
 <p>The app blends between the two as the music gets busier or calmer. Stray notes in calm passages? Lower the first. Missing notes in fast runs? Raise the second.</p>
 <label class="chk gone"><input type="checkbox" id="p7On" checked> Piano notes from the round 8 piano model (many pianos)</label>
-<label class="chk"><input type="checkbox" id="tkOn" checked> Piano notes by Transkun (one-time 57 MB download, then a few minutes per song; untick to use the quick built-in notes)</label>
-<label class="chk"><input type="checkbox" id="tkPed" checked> With Transkun: hold notes while the pianist's sustain pedal is down</label>
+<label class="chk"><input type="checkbox" id="tkOn" checked> Piano notes by the Training Model (one-time 57 MB download, then a few minutes per song; untick to use the quick built-in notes)</label>
+<label class="chk"><input type="checkbox" id="tkPed" checked> With the Training Model: hold notes while the pianist's sustain pedal is down</label>
 <p class="hint" id="tkTxt" style="margin:0 0 6px"></p>
 <label class="chk"><input type="checkbox" id="mSnap"> Snap notes to the beat</label>
 <p id="mFix"></p>
@@ -255,9 +257,9 @@ body:not(.devmode) .dev{display:none!important}
 <canvas id="pfCv" style="width:100%;height:190px;background:#111;border-radius:10px"></canvas>
 <p class="hint" style="margin:0">Sound signature, last 6 seconds: the original recording (top) and what the app played (bottom). Lines join each played attack to the original attack it matches: green on time, amber 30–60 ms off, red more.</p>
 <canvas id="pfWv" style="width:100%;height:170px;background:#111;border-radius:10px"></canvas>
-<h3 style="margin:10px 0 4px">Transkun (finding the piano notes)</h3>
-<p class="hint" style="margin:0 0 4px">How Transkun is running on this device: fast mode (graphics chip) or safe mode (processor), how long each 16-second section takes, split into sound analysis, the model, the note decoding and the note details, how much faster than real time it is, the time left, and memory.</p>
-<pre id="tkMon" style="white-space:pre-wrap;font:12px/1.45 ui-monospace,Menlo,monospace;margin:0 0 8px">Transkun has not run yet.</pre>
+<h3 style="margin:10px 0 4px">Training Model (finding the piano notes)</h3>
+<p class="hint" style="margin:0 0 4px">How the Training Model is running on this device: fast mode (graphics chip) or safe mode (processor), how long each 16-second section takes, split into sound analysis, the model, the note decoding and the note details, how much faster than real time it is, the time left, and memory.</p>
+<pre id="tkMon" style="white-space:pre-wrap;font:12px/1.45 ui-monospace,Menlo,monospace;margin:0 0 8px">The Training Model has not run yet.</pre>
 <pre id="pfTxt" style="white-space:pre-wrap;font:12px/1.45 ui-monospace,Menlo,monospace;margin:0"></pre>
 <div class="btns"><button class="btn" id="pfReset">Start again</button><button class="btn" id="pfCopy">Copy report</button></div>
 </section>
@@ -733,7 +735,7 @@ for(let f=0;f<T;f++){const v=M.drums[f*5+c];if(v<=thd[c](f))continue;const a=f?M
 out.push({d:DORD[c],s:f/MFPS,e:f/MFPS+0.12,v:Math.min(127,Math.round(40+87*v))});pf=f}}
 return out.sort((a,b)=>a.s-b.s)}
 function redecode(k){if(SCORE){parts[k]=(SCORE[k]||[]).map(o=>({...o}));if(st.preset===k){notes=parts[k];syncModel();applyPolish()}return}
-if(k==='piano'&&typeof tkReady==='function'&&tkReady()){let ns=TK.notes.map(o=>({...o}));mInfo[k]='Piano notes found by Transkun ('+ns.length+').';ns=edReplay(k,ns);parts[k]=ns;noteDyn(k,ns);heldPre(ns);if(PEDAL_ON())for(const o of ns)if(o.pe>o.e)HELDT.set(o,Math.max(HELDT.get(o)||o.e,o.pe));if(st.preset===k){notes=ns;syncModel();applyPolish()}return}if(!modelOut)return;let ns=k==='drums'?decodeDrums():decodeFam(k);
+if(k==='piano'&&typeof tkReady==='function'&&tkReady()){let ns=TK.notes.map(o=>({...o}));mInfo[k]='Piano notes found by the Training Model ('+ns.length+').';ns=edReplay(k,ns);parts[k]=ns;noteDyn(k,ns);heldPre(ns);if(PEDAL_ON())for(const o of ns)if(o.pe>o.e)HELDT.set(o,Math.max(HELDT.get(o)||o.e,o.pe));if(st.preset===k){notes=ns;syncModel();applyPolish()}return}if(!modelOut)return;let ns=k==='drums'?decodeDrums():decodeFam(k);
 const tp=findTempo(ns);if(snapM[k]&&tp){snapNotes(ns,tp);ns.sort((a,b)=>a.s-b.s||(a.n||0)-(b.n||0))}
 loudnessToVel(ns,k==='drums');
 if(PRE[k].tun)assignFrets(ns,PRE[k].tun);
@@ -1765,7 +1767,7 @@ if(key!=null&&!(VS.tr&&VS.tr[key])){if(!VS.busy)vSeparate().then(ok=>{if(ok)vRou
 const blob=key==null?origBlob:VS.tr[key];if(!blob)return;
 const t=au.currentTime||0,was=!au.paused,rate=+$('speed').value||1;if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(blob);au.src=url;VS.cur=key;
 au.addEventListener('loadedmetadata',()=>{try{au.currentTime=Math.min(t,au.duration||t)}catch(e){}au.playbackRate=rate;au.preservesPitch=true;au.webkitPreservesPitch=true;lastT=t;if(was)au.play().catch(()=>{})},{once:true});setOrg();vBar()}
-function vBar(){const el=$('vsnd');if(!el)return;const k=st.preset,on=k===(curView||k)&&(parts[k]||[]).length>0&&!!origAB;el.hidden=!on;if(!on)return;
+function vBar(){const el=$('vsnd');if(!el)return;const k=st.preset;if(k==='piano'&&VS.on&&typeof vRoute==='function'){VS.on=false;vRoute(true)}const on=k!=='piano'&&k===(curView||k)&&(parts[k]||[]).length>0&&!!origAB;el.hidden=!on;if(!on)return;
 const nm=k==='voice'?'voice':k==='lead'?'strings, wind & synth':PRE[k].label.toLowerCase();
 el.querySelectorAll('[data-m]').forEach(b=>{b.setAttribute('aria-pressed',(b.dataset.m==='1')===VS.on);if(b.dataset.m==='1')b.textContent='Hear: original '+nm});
 const key=sepKeyNow(),who=k==='guitar'&&gSel&&gGroups().length>1?'the '+GT_LABEL[gSel].toLowerCase()+' guitar':k==='voice'?(vCount<2?'the lead singer':vLine<0?'all the singers':vNames()[vLine].toLowerCase()):'the '+nm;
@@ -2098,7 +2100,7 @@ function pfDraw(){pfWave();const cv=$('pfCv');if(!cv||!cv.offsetParent)return;co
 function pfLoop(){if(!PF.on)return;pfDraw();const now=pfNow();if(!PF.lastTxt||now-PF.lastTxt>1000){PF.lastTxt=now;$('pfTxt').textContent=pfReport()}setTimeout(pfLoop,250)}
 $('pfOn').addEventListener('change',e=>{if(e.target.checked)pfStart();else pfStop()});
 $('pfReset').addEventListener('click',()=>{if(PF.on){pfStop();pfStart()}});
-$('pfCopy').addEventListener('click',()=>{const t=pfReport()+'\n\nTranskun:\n'+(($('tkMon')||{}).textContent||'');try{navigator.clipboard.writeText(t);say('Report copied.')}catch(e){}});
+$('pfCopy').addEventListener('click',()=>{const t=pfReport()+'\n\nTraining Model:\n'+(($('tkMon')||{}).textContent||'');try{navigator.clipboard.writeText(t);say('Report copied.')}catch(e){}});
 let GEO=null,edSel=null;const EDITS={},EDUNDO=[];
 function edMatch(ns,n,s){let best=null,bd=0.06;for(const o of ns){if(o.n!==n)continue;const d=Math.abs(o.s-s);if(d<bd){bd=d;best=o}}return best}
 function edApply(ns,op){if(op.t==='add'){ns.push({...op.o});return true}const o=edMatch(ns,op.n,op.s);if(!o)return false;
@@ -2187,24 +2189,24 @@ function tkMon(){const e=$('tkMon');if(!e)return;const P=TK.prof,L=[];
  if(performance.memory)L.push('Memory in use: '+Math.round(performance.memory.usedJSHeapSize/1e6)+' MB of '+Math.round(performance.memory.jsHeapSizeLimit/1e6)+' MB');
  e.textContent=L.join('\n')}
 function tkReady(){return TK.want&&TK.notes&&TK.for===songKey}
-function tkSay(t){const e=$('tkTxt');if(e)e.textContent=t}
+function tkSay(t,f){const e=$('tkTxt');if(e)e.textContent=t;const b=$('tkBar');if(!b)return;if(f==null){b.hidden=true;return}b.hidden=false;$('tkBarT').textContent=t;$('tkBarI').style.width=Math.round(Math.max(0,Math.min(1,f))*100)+'%'}
 async function tkFetch(name,label){let c=null;try{c=await caches.open('nc-transkun-v1')}catch(e){}
  const url=TK_BASE+name;if(c){const m=await c.match(url);if(m)return m.arrayBuffer()}
  const r=await fetch(url);if(!r.ok)throw new Error('download failed ('+r.status+')');
  const total=+r.headers.get('content-length')||0,rd=r.body.getReader(),parts=[];let got=0;
- for(;;){const{done:d,value}=await rd.read();if(d)break;parts.push(value);got+=value.length;if(total)tkSay(label+' '+Math.round(got/total*100)+'%')}
+ for(;;){const{done:d,value}=await rd.read();if(d)break;parts.push(value);got+=value.length;if(total)tkSay(label+' '+Math.round(got/total*100)+'%',got/total*0.15)}
  const buf=new Uint8Array(got);let o=0;for(const p of parts){buf.set(p,o);o+=p.length}
  if(c){try{await c.put(url,new Response(buf.slice(0)))}catch(e){}}return buf.buffer}
 async function tkLoad(){if(TK.sess)return;
  if(!window.ort){await new Promise((res,rej)=>{const s=document.createElement('script');s.src=TK_ORT+'ort.webgpu.min.js';s.onload=res;s.onerror=()=>rej(new Error('could not load the model runner'));document.head.appendChild(s)})}
  ort.env.wasm.wasmPaths=TK_ORT;
- const m=await tkFetch('transkun.onnx','Downloading the Transkun piano model (once, about 57 MB):');
- const h=await tkFetch('transkun-heads.onnx','Downloading the Transkun piano model (part 2):');
+ const m=await tkFetch('transkun.onnx','Downloading the Training Model (once, about 57 MB):');
+ const h=await tkFetch('transkun-heads.onnx','Downloading the Training Model (part 2):');
  TK.win=new Float32Array(await tkFetch('windows.f32','Downloading settings:'));
  const fm=new Float32Array(await tkFetch('freq2mels.f32','Downloading settings:'));
  // the mel filters are mostly zeros: keep each filter's non-zero bins only
  const nb=TK_WIN/2+1,mel=[];for(let j=0;j<TK_NM;j++){let a=-1,b=-1;for(let f=0;f<nb;f++)if(fm[f*TK_NM+j]!==0){if(a<0)a=f;b=f}const w=new Float32Array(a<0?0:b-a+1);for(let f=a;f>=0&&f<=b;f++)w[f-a]=fm[f*TK_NM+j];mel.push([a,w])}TK.mel=mel;
- tkSay('Starting the Transkun piano model…');
+ tkSay('Starting the Training Model…',0.15);
  const tryEP=async ep=>{TK.sess=await ort.InferenceSession.create(m,{executionProviders:[ep]});TK.heads=await ort.InferenceSession.create(h,{executionProviders:['wasm']});TK.ep=ep};
  TK.seg=16;if(navigator.gpu){try{const ad=await navigator.gpu.requestAdapter();const lim=ad?Math.min(ad.limits.maxStorageBufferBindingSize,ad.limits.maxBufferSize):0;TK.lim=lim;if(!ad)throw 0;if(lim<180e6)throw 0;await tryEP('webgpu')}catch(e){TK.sess=null}}if(!TK.sess)await tryEP('wasm')}
 async function tkToWasm(){TK.sess=null;TK.seg=16;const m=await tkFetch('transkun.onnx','Loading:');TK.sess=await ort.InferenceSession.create(m,{executionProviders:['wasm']});TK.ep='wasm'}
@@ -2243,7 +2245,7 @@ async function tkSegment(x,startPos,lastFrameIdx){const q0=performance.now();con
 async function tkTranscribe(mono,my,segSec){segSec=segSec||16;const hs=segSec/2,seg=Math.ceil(segSec*TK_FS),stepF=Math.ceil(hs*TK_FS/TK_HOP),step=stepF*TK_HOP,padB=Math.ceil(hs*TK_FS);
  const x=new Float32Array(mono.length+2*padB);x.set(mono,padB);const nS=x.length,lastFrameIdx=Math.round(seg/TK_HOP),K=TK_SYM.length;
  let startPos=new Array(K).fill(Math.floor(hs*TK_FS/TK_HOP));const byP={},nSeg=Math.ceil(nS/step);let si=0;TK.prof.nSeg=nSeg;TK.prof.audio=mono.length/TK_FS;TK.prof.t0=performance.now();TK.prof.segs=[];
- for(let i=0;i<nS;i+=step){if(my!==TK.job)return null;si++;tkSay('Transkun is finding the piano notes… '+Math.round((si-1)/nSeg*100)+'%'+(TK.ep==='wasm'?' (safe mode: slower on phones, several minutes per song)':''));
+ for(let i=0;i<nS;i+=step){if(my!==TK.job)return null;si++;tkSay('The Training Model is finding the piano notes… '+Math.round((si-1)/nSeg*100)+'%'+(TK.ep==='wasm'?' (safe mode: slower on phones, several minutes per song)':''),0.15+0.85*(si-1)/nSeg);
   const sl=new Float32Array(seg);sl.set(x.subarray(i,Math.min(i+seg,nS)));const beginTime=i/TK_FS-hs;
   const{notes,lastP}=await tkSegment(sl,startPos,lastFrameIdx);TK.prof.done=si;tkMon();startPos=lastP.map(k=>Math.max(k-stepF,0));
   for(const e of notes){e.s=Math.max(0,e.s+beginTime);e.e=Math.max(e.s,e.e+beginTime);const L=byP[e.p]||(byP[e.p]=[]),le=L[L.length-1];
@@ -2256,7 +2258,7 @@ async function tkTranscribe(mono,my,segSec){segSec=segSec||16;const hs=segSec/2,
  const nxt={};for(let i=out.length-1;i>=0;i--){const o=out[i];o.nx=nxt[o.n];nxt[o.n]=o.s}
  for(const o of out){const pd=ped.find(q=>q[0]<=o.e+0.02&&q[1]>o.e);if(pd){let pe=pd[1];if(o.nx!=null)pe=Math.min(pe,o.nx);if(pe>o.e+0.03)o.pe=+pe.toFixed(4)}delete o.nx}
  return out}
-async function tkRun(){if(!TK.want)return;if(TK.busy){TK.job++;TK.pending=true;return}if(typeof origAB==='undefined'||!origAB){tkSay('Load a recording, then Transkun finds its piano notes.');return}
+async function tkRun(){if(!TK.want)return;if(TK.busy){TK.job++;TK.pending=true;return}if(typeof origAB==='undefined'||!origAB){tkSay('Load a recording, then the Training Model finds its piano notes.');return}
  if(TK.for===songKey&&TK.notes){redecode('piano');return}
  const my=++TK.job,key=songKey,ab=origAB;TK.busy=true;const t0=performance.now();
  try{await tkLoad();if(my!==TK.job||key!==songKey)return;
@@ -2264,10 +2266,10 @@ async function tkRun(){if(!TK.want)return;if(TK.busy){TK.job++;TK.pending=true;r
   let x=mono;if(ab.sampleRate!==TK_FS){const oc=new OfflineAudioContext(1,Math.ceil(d*TK_FS),TK_FS),b=oc.createBuffer(1,n,ab.sampleRate);b.copyToChannel(mono,0);const s=oc.createBufferSource();s.buffer=b;s.connect(oc.destination);s.start();x=(await oc.startRendering()).getChannelData(0)}
   let ns=null;try{ns=await tkTranscribe(x,my,TK.seg)}catch(e){if(TK.ep!=='webgpu')throw e}
   if(my!==TK.job||key!==songKey)return;
-  if(TK.ep==='webgpu'&&(!ns||!ns.length)){tkSay('The fast mode gave no notes on this phone, trying the slower safe mode…');await tkToWasm();ns=await tkTranscribe(x,my,TK.seg)}
+  if(TK.ep==='webgpu'&&(!ns||!ns.length)){tkSay('The fast mode gave no notes on this phone, trying the slower safe mode…',0.15);await tkToWasm();ns=await tkTranscribe(x,my,TK.seg)}
   if(!ns||my!==TK.job||key!==songKey)return;
-  TK.notes=ns;TK.for=key;TK.prof.t1=performance.now();redecode('piano');tkMon();tkSay('Piano notes by Transkun: '+ns.length+' notes'+(TK.pedal&&TK.pedal.length?', '+TK.pedal.length+' sustain pedal presses':'')+', found in '+Math.round((performance.now()-t0)/1000)+' s ('+(TK.ep==='webgpu'?'fast mode':'safe mode')+').')}
- catch(e){tkSay('Transkun could not run on this device ('+(e&&e.message||e)+'). The app\'s own piano notes are used.')}
+  TK.notes=ns;TK.for=key;TK.prof.t1=performance.now();redecode('piano');tkMon();tkSay('Piano notes by the Training Model: '+ns.length+' notes'+(TK.pedal&&TK.pedal.length?', '+TK.pedal.length+' sustain pedal presses':'')+', found in '+Math.round((performance.now()-t0)/1000)+' s ('+(TK.ep==='webgpu'?'fast mode':'safe mode')+').')}
+ catch(e){tkSay('The Training Model could not run on this device ('+(e&&e.message||e)+'). The app\'s own piano notes are used.')}
  finally{TK.busy=false;if(TK.pending){TK.pending=false;tkRun()}}}
 $('tkOn').checked=TK.want;
 $('tkOn').addEventListener('change',e=>{TK.want=e.target.checked;try{localStorage.setItem('ncTK',TK.want?'1':'0')}catch(x){}
