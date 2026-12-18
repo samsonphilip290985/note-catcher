@@ -175,7 +175,7 @@ body:not(.devmode) .dev{display:none!important}
 <label class="row"><span>Sensitivity in busy parts <em id="sensFV"></em></span><input id="sensF" type="range" min="-0.4" max="0.4" step="0.05" value="0.2"></label>
 <p>The app blends between the two as the music gets busier or calmer. Stray notes in calm passages? Lower the first. Missing notes in fast runs? Raise the second.</p>
 <label class="chk"><input type="checkbox" id="p7On"> Round 8 model (second choice): use it for guitar, bass and strings, and for piano when the Training Model is off</label>
-<label class="chk"><input type="checkbox" id="tkOn" checked> Piano notes by the Training Model (one-time 57 MB download, then a few minutes per song; untick to use the quick built-in notes)</label>
+<label class="chk"><input type="checkbox" id="tkOn" checked> Piano notes by the Training Model (one-time 26 MB download, then a few minutes per song; keep the screen on while it works; untick to use the quick built-in notes)</label>
 <label class="chk"><input type="checkbox" id="tkPed" checked> With the Training Model: hold notes while the pianist's sustain pedal is down</label>
 <p class="hint" id="tkTxt" style="margin:0 0 6px"></p>
 <label class="chk"><input type="checkbox" id="mSnap"> Snap notes to the beat</label>
@@ -2208,12 +2208,35 @@ async function tkFetch(name,label){let c=null;try{c=await caches.open('nc-transk
  const buf=new Uint8Array(got);let o=0;for(const p of parts){buf.set(p,o);o+=p.length}
  if(c){try{await c.put(url,new Response(buf.slice(0)))}catch(e){}}return buf.buffer}
 // the half-size model (same accuracy in testing, 26 MB) comes from this app's own site in parts; the full one from Hugging Face if that fails
-const TK16={name:'transkun-fp16.onnx',parts:7,base:'https://samsonphilip290985.github.io/note-catcher/tk/'};
-async function tkModel(label){try{let c=null;try{c=await caches.open('nc-transkun-v1')}catch(e){}const key=TK16.base+TK16.name;
- if(c){const m=await c.match(key);if(m){TK.file='half';return m.arrayBuffer()}}
- const bufs=[];let got=0;for(let i=0;i<TK16.parts;i++){const r=await fetch(TK16.base+TK16.name+'.part'+i);if(!r.ok)throw new Error('part '+i);const b=new Uint8Array(await r.arrayBuffer());bufs.push(b);got+=b.length;tkSay(label+' '+Math.round((i+1)/TK16.parts*100)+'%',(i+1)/TK16.parts*0.15)}
- const buf=new Uint8Array(got);let o=0;for(const b of bufs){buf.set(b,o);o+=b.length}if(c){try{await c.put(key,new Response(buf.slice(0)))}catch(e){}}TK.file='half';return buf.buffer}
+const TK16={name:'transkun-fp16.onnx',parts:7,base:'https://samsonphilip290985.github.io/note-catcher/tk/',sizes:[3780000,3780000,3780000,3780000,3780000,3780000,3227685]};
+const tkPartUrl=i=>TK16.base+TK16.name+'.part'+i;
+async function tkCount(c){let n=0;for(let i=0;i<TK16.parts;i++)if(await c.match(tkPartUrl(i)))n++;return n}
+// Chrome on Android (installed app): the download carries on with the screen off or the app closed, and shows in the notifications
+async function tkBgFetch(c,label,quiet){if(!c||!('serviceWorker' in navigator)||!navigator.serviceWorker.controller)return false;
+ const reg=await navigator.serviceWorker.ready;if(!reg.backgroundFetch)return false;
+ let bf=await reg.backgroundFetch.get('tk16');
+ if(!bf){const need=[];let tot=0;for(let i=0;i<TK16.parts;i++)if(!await c.match(tkPartUrl(i))){need.push(tkPartUrl(i));tot+=TK16.sizes[i]}if(!need.length)return true;
+  try{bf=await reg.backgroundFetch.fetch('tk16',need,{title:'Note catcher: downloading the Training Model',downloadTotal:tot,icons:[{src:'icon-192.png',sizes:'192x192',type:'image/png'}]})}catch(e){return false}}
+ const t0=Date.now();
+ for(;;){const n=await tkCount(c);if(n===TK16.parts)return true;
+  if(bf.result==='failure')return false;if(bf.result==='success'&&Date.now()-t0>60000)return false;
+  if(!quiet){const f=bf.downloadTotal?bf.downloaded/bf.downloadTotal:0;tkSay(label+' '+Math.round(Math.min(1,f)*100)+'% (carries on with the screen off)',Math.min(1,f)*0.15)}
+  await new Promise(r=>setTimeout(r,1000))}}
+// fetch the model early (installed app only), so it is ready by the time a song is loaded
+async function tkPrefetch(){try{if(!TK.want||navigator.connection&&navigator.connection.saveData)return;const c=await caches.open('nc-transkun-v1');if(await c.match(TK16.base+TK16.name)||await tkCount(c)===TK16.parts)return;await tkBgFetch(c,'',true)}catch(e){}}
+async function tkModel(label){try{let c=null;try{c=await caches.open('nc-transkun-v1')}catch(e){}
+ try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+ const old=c&&await c.match(TK16.base+TK16.name);if(old){TK.file='half';return old.arrayBuffer()}
+ if(c&&await tkCount(c)<TK16.parts)await tkBgFetch(c,label).catch(()=>false);
+ // each part is kept as soon as it arrives, so an interrupted download carries on from where it stopped
+ const bufs=[];let got=0;for(let i=0;i<TK16.parts;i++){let r=c&&await c.match(tkPartUrl(i));
+  if(!r){r=await fetch(tkPartUrl(i));if(!r.ok)throw new Error('part '+i);if(c){try{await c.put(tkPartUrl(i),r.clone())}catch(e){}}}
+  const b=new Uint8Array(await r.arrayBuffer());bufs.push(b);got+=b.length;tkSay(label+' '+Math.round((i+1)/TK16.parts*100)+'%',(i+1)/TK16.parts*0.15)}
+ const buf=new Uint8Array(got);let o=0;for(let i=0;i<bufs.length;i++){buf.set(bufs[i],o);o+=bufs[i].length;bufs[i]=null}TK.file='half';return buf.buffer}
  catch(e){TK.file='full';return tkFetch('transkun.onnx',label.replace('26 MB','57 MB'))}}
+// keep the screen on while the Training Model works (phones pause web apps when the screen goes off)
+let tkWL=null;async function tkWake(on){try{if(on){if(!tkWL&&navigator.wakeLock&&document.visibilityState==='visible'){tkWL=await navigator.wakeLock.request('screen');tkWL.addEventListener('release',()=>{tkWL=null})}}else if(tkWL){const w=tkWL;tkWL=null;await w.release()}}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&TK.busy)tkWake(true)});
 async function tkLoad(){if(TK.sess)return;
  if(!window.ort){await new Promise((res,rej)=>{const s=document.createElement('script');s.src=TK_ORT+'ort.webgpu.min.js';s.onload=res;s.onerror=()=>rej(new Error('could not load the model runner'));document.head.appendChild(s)})}
  ort.env.wasm.wasmPaths=TK_ORT;
@@ -2277,7 +2300,7 @@ async function tkTranscribe(mono,my,segSec){segSec=segSec||16;const hs=segSec/2,
  return out}
 async function tkRun(){if(!TK.want)return;if(TK.busy){TK.job++;TK.pending=true;return}if(typeof origAB==='undefined'||!origAB){tkSay('Load a recording, then the Training Model finds its piano notes.');return}
  if(TK.for===songKey&&TK.notes){redecode('piano');return}
- const my=++TK.job,key=songKey,ab=origAB;TK.busy=true;const t0=performance.now();
+ const my=++TK.job,key=songKey,ab=origAB;TK.busy=true;tkWake(true);const t0=performance.now();
  try{await tkLoad();if(my!==TK.job||key!==songKey)return;
   const d=Math.min(ab.duration,480),n=Math.floor(d*ab.sampleRate),mono=new Float32Array(n);for(let c=0;c<ab.numberOfChannels;c++){const ch=ab.getChannelData(c);for(let i=0;i<n;i++)mono[i]+=ch[i]/ab.numberOfChannels}
   let x=mono;if(ab.sampleRate!==TK_FS){const oc=new OfflineAudioContext(1,Math.ceil(d*TK_FS),TK_FS),b=oc.createBuffer(1,n,ab.sampleRate);b.copyToChannel(mono,0);const s=oc.createBufferSource();s.buffer=b;s.connect(oc.destination);s.start();x=(await oc.startRendering()).getChannelData(0)}
@@ -2287,8 +2310,8 @@ async function tkRun(){if(!TK.want)return;if(TK.busy){TK.job++;TK.pending=true;r
   if(!ns||my!==TK.job||key!==songKey)return;
   TK.notes=ns;TK.for=key;TK.prof.t1=performance.now();redecode('piano');tkMon();tkSay('Piano notes by the Training Model: '+ns.length+' notes'+(TK.pedal&&TK.pedal.length?', '+TK.pedal.length+' sustain pedal presses':'')+', found in '+Math.round((performance.now()-t0)/1000)+' s ('+(TK.ep==='webgpu'?'fast mode':'safe mode')+').')}
  catch(e){tkSay('The Training Model could not run on this device ('+(e&&e.message||e)+'). The app\'s own piano notes are used.')}
- finally{TK.busy=false;if(TK.pending){TK.pending=false;tkRun()}}}
-$('tkOn').checked=TK.want;
+ finally{TK.busy=false;tkWake(false);if(TK.pending){TK.pending=false;tkRun()}}}
+$('tkOn').checked=TK.want;setTimeout(tkPrefetch,4000);
 $('tkOn').addEventListener('change',e=>{TK.want=e.target.checked;try{localStorage.setItem('ncTK',TK.want?'1':'0')}catch(x){}
  if(TK.want){tkRun();if(typeof ensurePiano7==='function')ensurePiano7()}else{TK.job++;TK.busy=false;tkSay('');if($('p7On')&&!$('p7On').checked&&typeof piano7Off==='function')piano7Off();redecode('piano')}});
 
