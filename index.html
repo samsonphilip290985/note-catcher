@@ -2193,6 +2193,7 @@ function tkMon(){const e=$('tkMon');if(!e)return;const P=TK.prof,L=[];
   L.push('Song: '+P.audio.toFixed(0)+' s of audio in '+P.nSeg+' sections | done '+P.done+'/'+P.nSeg+(TK.busy?'':' (finished)'));
   if(n)L.push('Per section: '+Math.round(tot)+' ms = sound analysis '+Math.round(avg(0))+' + model '+Math.round(avg(1))+' + note decoding '+Math.round(avg(2))+' + note details '+Math.round(avg(3)));
   if(P.done){const rate=P.audio*P.done/P.nSeg/el;L.push('Speed: '+rate.toFixed(2)+'x real time'+(TK.busy?' | about '+Math.max(0,Math.round(el/P.done*(P.nSeg-P.done)))+' s left':' | total '+Math.round(el)+' s'))}}
+ if(TK.file)L.push('Model file: '+(TK.file==='half'?'half-size (26 MB)':'full (57 MB)'));
  if(TK.notes&&TK.for===songKey)L.push('Found: '+TK.notes.length+' notes, '+((TK.pedal||[]).length)+' sustain pedal presses');
  if(TK.stat)L.push('Last section check: '+(TK.stat.bad?TK.stat.bad+' bad values (fast mode failed)':'ok')+', top score '+TK.stat.mx);
  if(performance.memory)L.push('Memory in use: '+Math.round(performance.memory.usedJSHeapSize/1e6)+' MB of '+Math.round(performance.memory.jsHeapSizeLimit/1e6)+' MB');
@@ -2206,10 +2207,17 @@ async function tkFetch(name,label){let c=null;try{c=await caches.open('nc-transk
  for(;;){const{done:d,value}=await rd.read();if(d)break;parts.push(value);got+=value.length;if(total)tkSay(label+' '+Math.round(got/total*100)+'%',got/total*0.15)}
  const buf=new Uint8Array(got);let o=0;for(const p of parts){buf.set(p,o);o+=p.length}
  if(c){try{await c.put(url,new Response(buf.slice(0)))}catch(e){}}return buf.buffer}
+// the half-size model (same accuracy in testing, 26 MB) comes from this app's own site in parts; the full one from Hugging Face if that fails
+const TK16={name:'transkun-fp16.onnx',parts:7};
+async function tkModel(label){try{let c=null;try{c=await caches.open('nc-transkun-v1')}catch(e){}const key=new URL('tk/'+TK16.name,location.href).href;
+ if(c){const m=await c.match(key);if(m){TK.file='half';return m.arrayBuffer()}}
+ const bufs=[];let got=0;for(let i=0;i<TK16.parts;i++){const r=await fetch('tk/'+TK16.name+'.part'+i);if(!r.ok)throw new Error('part '+i);const b=new Uint8Array(await r.arrayBuffer());bufs.push(b);got+=b.length;tkSay(label+' '+Math.round((i+1)/TK16.parts*100)+'%',(i+1)/TK16.parts*0.15)}
+ const buf=new Uint8Array(got);let o=0;for(const b of bufs){buf.set(b,o);o+=b.length}if(c){try{await c.put(key,new Response(buf.slice(0)))}catch(e){}}TK.file='half';return buf.buffer}
+ catch(e){TK.file='full';return tkFetch('transkun.onnx',label.replace('26 MB','57 MB'))}}
 async function tkLoad(){if(TK.sess)return;
  if(!window.ort){await new Promise((res,rej)=>{const s=document.createElement('script');s.src=TK_ORT+'ort.webgpu.min.js';s.onload=res;s.onerror=()=>rej(new Error('could not load the model runner'));document.head.appendChild(s)})}
  ort.env.wasm.wasmPaths=TK_ORT;
- const m=await tkFetch('transkun.onnx','Downloading the Training Model (once, about 57 MB):');
+ const m=await tkModel('Downloading the Training Model (once, about 26 MB):');
  const h=await tkFetch('transkun-heads.onnx','Downloading the Training Model (part 2):');
  TK.win=new Float32Array(await tkFetch('windows.f32','Downloading settings:'));
  const fm=new Float32Array(await tkFetch('freq2mels.f32','Downloading settings:'));
@@ -2218,7 +2226,7 @@ async function tkLoad(){if(TK.sess)return;
  tkSay('Starting the Training Model…',0.15);
  const tryEP=async ep=>{TK.sess=await ort.InferenceSession.create(m,{executionProviders:[ep]});TK.heads=await ort.InferenceSession.create(h,{executionProviders:['wasm']});TK.ep=ep};
  TK.seg=16;if(navigator.gpu){try{const ad=await navigator.gpu.requestAdapter();const lim=ad?Math.min(ad.limits.maxStorageBufferBindingSize,ad.limits.maxBufferSize):0;TK.lim=lim;if(!ad)throw 0;if(lim<180e6)throw 0;await tryEP('webgpu')}catch(e){TK.sess=null}}if(!TK.sess)await tryEP('wasm')}
-async function tkToWasm(){TK.sess=null;TK.seg=16;const m=await tkFetch('transkun.onnx','Loading:');TK.sess=await ort.InferenceSession.create(m,{executionProviders:['wasm']});TK.ep='wasm'}
+async function tkToWasm(){TK.sess=null;TK.seg=16;const m=await tkModel('Loading:');TK.sess=await ort.InferenceSession.create(m,{executionProviders:['wasm']});TK.ep='wasm'}
 // in-place radix-2 complex FFT, n = 4096
 const TKF=(()=>{const n=TK_WIN,rev=new Uint32Array(n),cs=new Float64Array(n/2),sn=new Float64Array(n/2);let b=0;while((1<<b)<n)b++;
  for(let i=0;i<n;i++){let r=0;for(let k=0;k<b;k++)if(i&(1<<k))r|=1<<(b-1-k);rev[i]=r}for(let i=0;i<n/2;i++){cs[i]=Math.cos(-2*Math.PI*i/n);sn[i]=Math.sin(-2*Math.PI*i/n)}
