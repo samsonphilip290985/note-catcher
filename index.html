@@ -166,7 +166,7 @@ body:not(.devmode) .dev{display:none!important}
 <label class="row"><span>Sensitivity in slow parts <em id="sensSV"></em></span><input id="sensS" type="range" min="-0.4" max="0.4" step="0.05" value="-0.15"></label>
 <label class="row"><span>Sensitivity in busy parts <em id="sensFV"></em></span><input id="sensF" type="range" min="-0.4" max="0.4" step="0.05" value="0.2"></label>
 <p>The app blends between the two as the music gets busier or calmer. Stray notes in calm passages? Lower the first. Missing notes in fast runs? Raise the second.</p>
-<label class="chk gone"><input type="checkbox" id="p7On" checked> Piano notes from the round 8 piano model (many pianos)</label>
+<label class="chk"><input type="checkbox" id="p7On"> Round 8 model (second choice): use it for guitar, bass and strings, and for piano when the Training Model is off</label>
 <label class="chk"><input type="checkbox" id="tkOn" checked> Piano notes by the Training Model (one-time 57 MB download, then a few minutes per song; untick to use the quick built-in notes)</label>
 <label class="chk"><input type="checkbox" id="tkPed" checked> With the Training Model: hold notes while the pianist's sustain pedal is down</label>
 <p class="hint" id="tkTxt" style="margin:0 0 6px"></p>
@@ -1365,7 +1365,7 @@ try{if(!MW7){busy('Loading the piano model…',0);MW7=await loadWeights(MODEL7_U
 const r=await runModel(lastX16,my,MW7,MAN5,'Sharpening the piano with the piano model…');if(!r||my!==job||modelOut!==M||r.T!==M.T)return;
 if(!M.p6){M.p6={on:new Float32Array(M.T*88),fr:new Float32Array(M.T*88)};for(let f=0;f<M.T;f++)for(let p=0;p<88;p++){M.p6.on[f*88+p]=M.onset[f*352+p];M.p6.fr[f*88+p]=M.frame[f*352+p]}}
 for(let f=0;f<M.T;f++){const o=f*352;for(let p=0;p<88;p++){M.onset[o+p]=r.onset[o+p];M.frame[o+p]=r.frame[o+p]}}
-p7For=M;delete busyCache.piano;
+p7For=M;M.r8=r;delete busyCache.piano;if($('p7On').checked)r8Other(true,true);
 if(r.kinds&&r.nk===KINDS.length){const nk=r.nk,sc=new Float64Array(nk);let tot=0;for(let t=0;t<r.T;t++){let w=0;const o=t*352;for(let p=0;p<88;p++)if(r.frame[o+p]>w)w=r.frame[o+p];if(w<0.3)continue;tot+=w;for(let q=0;q<nk;q++)sc[q]+=w*r.kinds[t*nk+q]}
 if(tot>=5){let b=-1;for(let q=0;q<nk;q++)if(KINDS[q][1]==='piano'&&(b<0||sc[q]>sc[b]))b=q;kindAuto.piano=b}}
 redecode('piano');if(st.preset==='piano'){sndOptions();setEq()}}finally{p7Busy=false;done()}}
@@ -1373,7 +1373,8 @@ function piano7Off(){const M=modelOut;if(!M||p7For!==M||!M.p6)return;for(let f=0
 async function ensureGuitar5(){const M=modelOut;if(!M||g5For===M||g5Busy||!lastX16||MW5===false)return;g5Busy=true;const my=job;
 try{if(!MW5){busy('Loading the guitar model…',0);MW5=await loadWeights(MODEL5_URL,MODEL5_PARTS,MODEL5_BYTES,MAN5);if(!MW5){MW5=false;return}}if(my!==job)return;
 const r=await runModel(lastX16,my,MW5,MAN5,'Sharpening the guitar with the guitar model…');if(!r||my!==job||modelOut!==M||r.T!==M.T)return;
-for(let f=0;f<M.T;f++){const o=f*352+88;for(let p=0;p<88;p++){M.onset[o+p]=r.onset[o+p];M.frame[o+p]=r.frame[o+p]}}
+if(M.r8bk){for(let f=0;f<M.T;f++){const o=f*264;for(let p=0;p<88;p++){M.r8bk.on[o+p]=r.onset[f*352+88+p];M.r8bk.fr[o+p]=r.frame[f*352+88+p]}}}
+else for(let f=0;f<M.T;f++){const o=f*352+88;for(let p=0;p<88;p++){M.onset[o+p]=r.onset[o+p];M.frame[o+p]=r.frame[o+p]}}
 g5For=M;delete busyCache.guitar;
 if(r.kinds&&r.nk)G5K={kinds:r.kinds,nk:r.nk,T:r.T};
 if(r.kinds&&r.nk===KINDS.length){const nk=r.nk,sc=new Float64Array(nk);let tot=0;for(let t=0;t<r.T;t++){let w=0;const o=t*352+88;for(let p=0;p<88;p++)if(r.frame[o+p]>w)w=r.frame[o+p];if(w<0.3)continue;tot+=w;for(let q=0;q<nk;q++)sc[q]+=w*r.kinds[t*nk+q]}
@@ -2280,7 +2281,12 @@ $('tkPed').addEventListener('change',()=>redecode('piano'));
 cv.addEventListener('pointerdown',edDown);cv.addEventListener('pointermove',edMove);cv.addEventListener('pointerup',edUp);cv.addEventListener('pointercancel',edCancel);
 $('edAdd').onclick=()=>{ED.add=!ED.add;$('edAdd').classList.toggle('on',ED.add);if(ED.add){edSel=null;edShow();$('edTxt').textContent='Tap where the new note should start, above its key.'}else edShow()};
 $('edZin').onclick=()=>edZoom(2);$('edZout').onclick=()=>edZoom(0.5);
-$('p7On').addEventListener('change',e=>{if(e.target.checked)ensurePiano7();else piano7Off()});
+// Round 8 as the second choice: its guitar, bass and strings results replace the built-in ones (the Training Model keeps the piano)
+function r8Other(on,quiet){const M=modelOut;if(!M||!M.r8)return;const W=264;
+ if(on&&!M.r8bk){M.r8bk={on:new Float32Array(M.T*W),fr:new Float32Array(M.T*W)};for(let f=0;f<M.T;f++){const o=f*352+88,b=f*W;for(let j=0;j<W;j++){M.r8bk.on[b+j]=M.onset[o+j];M.r8bk.fr[b+j]=M.frame[o+j];M.onset[o+j]=M.r8.onset[o+j];M.frame[o+j]=M.r8.frame[o+j]}}}
+ else if(!on&&M.r8bk){for(let f=0;f<M.T;f++){const o=f*352+88,b=f*W;for(let j=0;j<W;j++){M.onset[o+j]=M.r8bk.on[b+j];M.frame[o+j]=M.r8bk.fr[b+j]}}M.r8bk=null}
+ else return;for(const k of['guitar','bass','lead'])if(mParts.has(k)){delete busyCache[k];redecode(k)}}
+$('p7On').addEventListener('change',e=>{if(e.target.checked){if(modelOut&&p7For===modelOut)r8Other(true);else ensurePiano7()}else{r8Other(false);if(!(typeof TK!=='undefined'&&TK.want))piano7Off()}});
 $('edOn').addEventListener('change',()=>{if($('edOn').checked&&SH.playOn){$('shPlay').checked=false;SH.playOn=false;shPlayOff()}$('edBar').hidden=!$('edOn').checked;cv.classList.toggle('editing',$('edOn').checked);ED.add=false;$('edAdd').classList.remove('on');$('edZout').disabled=ED.z<=1;if(!$('edOn').checked)edSel=null;else if(!au.paused)au.pause();edShow()});
 $('edUp').onclick=()=>edMod(o=>o.n++);$('edDown').onclick=()=>edMod(o=>o.n--);
 $('edEarly').onclick=()=>edMod(o=>{o.s-=0.05;o.e-=0.05});$('edLate').onclick=()=>edMod(o=>{o.s+=0.05;o.e+=0.05});
